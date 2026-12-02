@@ -96,9 +96,54 @@
         sentenceClick: "play", volume: 100, muted: false, repeatSentence: 1,
         scriptConvert: "off", dim: 0, warmth: 0, focusMode: false, paragraphIndent: true, justifyText: false,
         resumePosition: true, pinControls: false, playerExpanded: false, showPinyinLine: false,
-        autoScrollSpeed: 40, autoPageSeconds: 20, tapZones: true, panelStyle: "glass", glassOpacity: 62, progressLine: true, railCollapsed: false, floatingButtons: true,
+        autoScrollSpeed: 40, autoPageSeconds: 20, tapZones: true, panelStyle: "glass", glassOpacity: 62, progressLine: true, railCollapsed: false, floatingButtons: true, selectionToolbar: "icons",
         biliURL: "", biliConfidence: 75, biliRange: 500, biliReorder: true, biliPinyin: true, biliOffsetMs: 0, biliGranularity: "sentence",
     };
+
+
+    // =====================================
+    // Defaults that suit the device
+    // =====================================
+    // A phone and a desktop want different starting points: a 28 px line is generous on a monitor and
+    // far too big on a 390 px screen, and where a mouse can click a sentence once to play it, a finger
+    // that scrolls and selects needs a double tap. Only the starting point differs; every value is
+    // still an ordinary setting.
+    const DEVICE = (() => {
+        const touch = matchMedia("(pointer: coarse)").matches || (navigator.maxTouchPoints > 0 && !matchMedia("(pointer: fine)").matches);
+        const shortSide = Math.min(screen.width || innerWidth, screen.height || innerHeight, innerWidth, innerHeight || 9999);
+        return touch ? (Math.min(screen.width, screen.height) < 600 || shortSide < 600 ? "phone" : "tablet") : "desktop";
+    })();
+    // What each kind of device starts with, and the desktop value it replaces if still unchanged.
+    const DEVICE_START = {
+        phone: {
+            size: 19, line: 1.9, sentenceClick: "double", pageMargin: 18,
+            horizontalPageTop: 28, horizontalPageBottom: 28, horizontalPageSide: 18, horizontalPageGutter: 68,
+            verticalPageTop: 40, verticalPageBottom: 56, verticalPageSide: 18, verticalPageGutter: 68
+        },
+        tablet: {
+            size: 24, line: 1.95, sentenceClick: "double", pageMargin: 28,
+            horizontalPageTop: 34, horizontalPageBottom: 34, horizontalPageSide: 28, horizontalPageGutter: 88,
+            verticalPageTop: 50, verticalPageBottom: 66, verticalPageSide: 28, verticalPageGutter: 88
+        }
+    };
+    const DESKTOP_START = {
+        size: 28, line: 2, sentenceClick: "play", pageMargin: 40,
+        horizontalPageTop: 40, horizontalPageBottom: 40, horizontalPageSide: 40, horizontalPageGutter: 112,
+        verticalPageTop: 60, verticalPageBottom: 80, verticalPageSide: 40, verticalPageGutter: 112
+    };
+    Object.assign(defaults, DEVICE_START[DEVICE] || {});
+    // Numbers that were left unresolved (-1) resolve from pageMargin later, so they follow the device too.
+    if (DEVICE_START[DEVICE]) for (const key of Object.keys(DEVICE_START[DEVICE])) if (/Page(Top|Bottom|Side|Gutter)$/.test(key)) defaults[key] = DEVICE_START[DEVICE][key];
+
+    // Saved settings from before this: change a value only if it still holds the desktop default.
+    function adaptToDevice(settings) {
+        const start = DEVICE_START[DEVICE];
+        if (settings.deviceStart === DEVICE) return;
+        if (start && !settings.deviceStart) {
+            for (const [key, value] of Object.entries(start)) if (settings[key] === DESKTOP_START[key]) settings[key] = value;
+        }
+        settings.deviceStart = DEVICE;
+    }
 
     let cfg;
     try {
@@ -121,6 +166,7 @@
             }
         }
     }
+    adaptToDevice(cfg);
     resolvePageMargins();
 
     if (cfg.pageAnimation === 'realistic-hq') cfg.pageAnimation = 'realistic';
@@ -1506,7 +1552,7 @@
         }
         Object.assign(st.root.dataset, {
             focus: String(!!cfg.focusMode), indent: String(!!cfg.paragraphIndent), justify: String(!!cfg.justifyText),
-            pinned: String(!!cfg.pinControls), progressLine: String(!!cfg.progressLine), floatingButtons: String(cfg.floatingButtons !== false),
+            pinned: String(!!cfg.pinControls), progressLine: String(!!cfg.progressLine), floatingButtons: String(cfg.floatingButtons !== false), selectionToolbar: cfg.selectionToolbar === "labels" ? "labels" : "icons",
             panels: cfg.panelStyle === "solid" ? "solid" : "glass"
         });
         st.root.style.setProperty("--cx-glass", clampNumber(Number(cfg.glassOpacity) || 62, 35, 90) + "%");
@@ -6716,12 +6762,18 @@
         g = group(p, nt("Language", "語言"));
         seg(g, nt("Interface language", "介面語言"), "uiLanguage", [["en", "English"], ["zh", "繁體中文"]], { apply: false, then: () => navLabels() });
 
+        g = group(p, nt("This device", "此裝置"));
+        const kinds = { phone: nt("Phone", "手機"), tablet: nt("Tablet", "平板"), desktop: nt("Computer", "電腦") };
+        noteText(g, nt(`Detected: ${kinds[DEVICE]}. Text size, line spacing, margins and how a sentence starts playing start out to suit it.`, `偵測到：${kinds[DEVICE]}。文字大小、行距、邊距與播放方式預設已配合此裝置。`));
+        actionBar(g, [[nt("Use this device's defaults", "套用此裝置的預設"), () => { Object.assign(cfg, DEVICE_START[DEVICE] || DESKTOP_START); applySettings(); syncSettingsControls(); setStatus(nt("Text size, spacing and sentence click reset for this device", "已重設此裝置的文字與點擊設定")); }]]);
+
         const dict = { then: () => dictionary.dismiss() };
         const enabled = () => cfg.dictionaryEnabled;
         g = group(p, nt("Dictionary", "字典"));
         toggle(g, nt("Enable dictionary", "啟用字典"), "dictionaryEnabled", dict);
         toggle(g, nt("Alt + click lookup", "Alt + 點擊查詢"), "dictionaryAlt", { ...dict, when: enabled });
         toggle(g, nt("Lookup button on selection", "選取時顯示查詢"), "dictionarySelection", { ...dict, when: enabled });
+        seg(g, nt("Selection toolbar", "選取工具列"), "selectionToolbar", [["icons", nt("Icons", "圖示")], ["labels", nt("Icons and names", "圖示與名稱")]], { help: nt("The row of actions that appears when you select text.", "選取文字時出現的操作列。") });
         slider(g, nt("Popup font size", "彈窗字體大小"), "dictionarySize", 12, 28, 1, "px", { when: enabled });
         noteText(g, nt("Alt-click a word or select text to look it up. Chinese definitions are fetched on demand; the English dictionary and fetched Chinese definitions are cached on this device.", "按住 Alt 點擊詞語或選取文字即可查詢。中文釋義按需下載，英文字典與已下載釋義快取於本機。"), { when: enabled });
         g = group(p, nt("Dictionary results", "查詢結果"), { when: enabled, collapsed: true });
@@ -7631,6 +7683,11 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
 #cnr-root .cnr-selection-actions[data-tip]::after { content: attr(data-tip); position: absolute; left: var(--tip-x, 50%); bottom: calc(100% + 7px); transform: translateX(-50%); padding: 5px 10px; border-radius: 8px; background: var(--cx-panel-dense); color: var(--cx-ink); border: 1px solid var(--cx-line); font: 500 12px/1.3 var(--cx-ui-font); white-space: nowrap; pointer-events: none; box-shadow: var(--cx-shadow); }
 #cnr-root .cnr-selection-actions.cnr-tip-below[data-tip]::after { bottom: auto; top: calc(100% + 7px); }
 @media (pointer: coarse) { #cnr-root .cnr-selection-actions.cnr-selection-actions > button { width: 42px; height: 42px; min-width: 42px !important; } #cnr-root .cnr-selection-actions.cnr-selection-actions { flex-wrap: wrap !important; } }
+
+/* "Icons and names": the same bar with the names written out. */
+#cnr-root[data-selection-toolbar="labels"] .cnr-selection-actions.cnr-selection-actions { flex-wrap: wrap !important; }
+#cnr-root[data-selection-toolbar="labels"] .cnr-selection-actions.cnr-selection-actions > button { width: auto; min-width: 0 !important; padding: 0 10px !important; gap: 6px !important; font-size: 13px !important; line-height: 1.4 !important; }
+#cnr-root[data-selection-toolbar="labels"] .cnr-selection-actions[data-tip]::after { display: none; }
 
 `;
 
