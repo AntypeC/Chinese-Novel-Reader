@@ -3803,7 +3803,19 @@
     add('Wiki',()=>window.open('https://reverend-insanity.fandom.com/wiki/Special:Search?query='+encodeURIComponent(s.word),'_blank','noopener'));bar.lastElementChild.dataset.riWiki='1';
     add('Copy',async()=>{try{await navigator.clipboard.writeText(s.word);hideButton();}catch(e){const t=document.createElement('textarea');t.value=s.word;t.style.cssText='position:fixed;left:0;top:0;opacity:0;';root()?.append(t);t.select();let ok=false;try{ok=document.execCommand('copy');}catch{}finally{t.remove();}if(ok)hideButton();else alert('Unable to copy selected text.');}});
     bar.style.flexWrap="wrap";bar.style.maxWidth="calc(100vw - 16px)";bar.style.left=Math.max(8,Math.min(s.rect.left,innerWidth-bar.offsetWidth-8))+'px';
-    bar.style.top=Math.max(8,Math.min(innerHeight-bar.offsetHeight-8,s.rect.top>=bar.offsetHeight+14?s.rect.top-bar.offsetHeight-6:s.rect.bottom+6))+'px';
+    {
+      const h=bar.offsetHeight,room=innerHeight-8;
+      let y=s.rect.top>=h+14?s.rect.top-h-6:s.rect.bottom+6;
+      if(matchMedia('(pointer: coarse)').matches){
+        // A touch browser draws its own menu (Copy, Select all, Share) just above the selection, or just
+        // below it when there is no room above, and the two selection handles hang below the last line.
+        // The bar goes where neither is: under the handles, past the menu if the menu has moved down.
+        const nativeAbove=s.rect.top>76,handles=40,menu=64;
+        y=s.rect.bottom+handles+(nativeAbove?0:menu);
+        if(y+h>room)y=nativeAbove?s.rect.top-menu-h-4:room-h;
+      }
+      bar.style.top=Math.max(8,Math.min(room-h,y))+'px';
+    }
     bar.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();clearTimeout(selectionTimer);});
     bar.addEventListener('mousedown',e=>{e.preventDefault();e.stopPropagation();});
     // The buttons are icons; the name shows above (or below) the bar for the one the pointer or keyboard is on.
