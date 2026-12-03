@@ -38,7 +38,6 @@
 // @match        *://*.linovelib.com/*
 // @match        *://*.sfacg.com/*
 // @match        https://www.bilibili.com/video/*
-// @grant        GM_info
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_addValueChangeListener
@@ -104,7 +103,6 @@
     if (document.getElementById("cnr-launch")) return;
     const BS = "cnr-bili-sync-v4";
     if(location.hostname === "www.bilibili.com"){biliBridge();return;}
-    if(appBridgeRun())return;
 
     const KEY = "cnr-settings-v1";
     const TTS_URL = "http://127.0.0.1:8765/tts";
@@ -8461,12 +8459,12 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
 /* The two-way switch: one raised thumb on a recessed track. */
 #cnr-root .cx-source { padding-block: 4px 8px; gap: 7px; }
 #cnr-root .cx-source .cx-row-label { color: var(--cx-ink-2); font-size: 12px; font-weight: 600; letter-spacing: .02em; }
-#cnr-root .cx-source .cx-seg { gap: 4px; padding: 4px; border-radius: 14px; background: color-mix(in srgb, var(--fg) 7%, transparent); box-shadow: inset 0 0 0 1px var(--cx-line); }
+#cnr-root .cx-source .cx-seg { gap: 4px; padding: 4px; border-radius: 14px; background: var(--cx-track); box-shadow: inset 0 0 0 1px var(--cx-line); }
 #cnr-root .cx-source .cx-seg button { height: 38px; border-radius: 10px; font-weight: 550; }
 #cnr-root .cx-source .cx-seg button[aria-pressed="true"] { background: var(--cx-raised); box-shadow: 0 1px 3px rgba(0, 0, 0, .3), 0 0 0 1px var(--cx-line); }
 #cnr-root .cx-source .cx-seg button[aria-pressed="true"] .cx-icon { color: var(--cx-accent); }
 #cnr-root .cx-source .cx-seg button:disabled { opacity: .45; cursor: default; }
-#cnr-root .cx-downloads-tabs { gap: 4px; padding: 4px; border-radius: 14px; background: color-mix(in srgb, var(--fg) 7%, transparent); box-shadow: inset 0 0 0 1px var(--cx-line); }
+#cnr-root .cx-downloads-tabs { gap: 4px; padding: 4px; border-radius: 14px; background: var(--cx-track); box-shadow: inset 0 0 0 1px var(--cx-line); }
 #cnr-root .cx-downloads-tabs button { border-radius: 10px; font-weight: 550; }
 #cnr-root .cx-downloads-tabs button[aria-pressed="true"] { background: var(--cx-raised); color: var(--cx-ink); box-shadow: 0 1px 3px rgba(0, 0, 0, .3), 0 0 0 1px var(--cx-line); }
 #cnr-root .cx-downloads-tabs button[aria-pressed="true"] .cx-icon { color: var(--cx-accent); }
@@ -8478,8 +8476,8 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
 #cnr-root #cx-listen .cx-sleep .cx-btn { padding: 5px 11px; font-size: 12.5px; }
 
 /* Now playing: one card that says where the sound comes from, which audio it is, and whether it is in step. */
-#cnr-root .cx-row.bs-status { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 0; padding: 0; margin-block: 2px 8px; border-radius: 18px; background: var(--cx-hover); box-shadow: inset 0 0 0 1px var(--cx-line); overflow: hidden; }
-#cnr-root .cx-row.bs-status[data-source="saved"] { background: color-mix(in srgb, var(--cx-accent) 12%, var(--cx-hover)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cx-accent) 38%, var(--cx-line)); }
+#cnr-root .cx-row.bs-status { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 0; padding: 0; margin-block: 2px 8px; border-radius: 18px; background: var(--cx-card); box-shadow: inset 0 0 0 1px var(--cx-line); overflow: hidden; }
+#cnr-root .cx-row.bs-status[data-source="saved"] { background: color-mix(in srgb, var(--cx-accent) 10%, var(--cx-card)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cx-accent) 38%, var(--cx-line)); }
 #cnr-root .bs-now { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 14px 16px 13px; }
 #cnr-root .bs-src { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 10px 3px 8px; border-radius: 999px; background: color-mix(in srgb, var(--fg) 10%, transparent); color: var(--cx-ink-2); font-size: 12px; line-height: 1.5; }
 #cnr-root .bs-src b { flex: none; font-weight: 650; color: var(--cx-ink); }
@@ -8502,7 +8500,7 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
 /* Bilibili sync panel: each part of the job is its own quiet card. */
 #cnr-root #cnr-bili-panel { gap: 12px; }
 #cnr-root #cnr-bili-panel .bs-top { display: flex; flex-direction: column; gap: 2px; }
-#cnr-root .bs-body > .cx-group { margin-bottom: 12px; padding: 14px 16px 10px; border-radius: 18px; background: var(--cx-hover); box-shadow: inset 0 0 0 1px var(--cx-line); }
+#cnr-root .bs-body > .cx-group { margin-bottom: 12px; padding: 14px 16px 10px; border-radius: 18px; background: var(--cx-card); box-shadow: inset 0 0 0 1px var(--cx-line); }
 #cnr-root .bs-body > .cx-group > :is(h3, summary) { padding: 0 0 6px; font-size: 14px; font-weight: 700; letter-spacing: .01em; }
 #cnr-root .bs-body > details.cx-group:not([open]) { padding-bottom: 12px; }
 #cnr-root .bs-body > details.cx-group:not([open]) > summary { padding-bottom: 0; }
@@ -8529,7 +8527,7 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
 #cnr-root #cnr-downloads .cx-rename { flex-wrap: nowrap; gap: 8px; padding: 0 0 14px; }
 #cnr-root #cnr-downloads .cx-rename input { flex: 1 1 0; padding: 11px 14px; border-radius: 12px; }
 #cnr-root #cnr-downloads .cx-rename .cx-btn { flex: none; padding: 11px 16px; border-radius: 12px; }
-#cnr-root #cnr-downloads .cx-book-card { margin: 0 0 14px; border-radius: 18px; background: var(--cx-hover); border-color: var(--cx-line); }
+#cnr-root #cnr-downloads .cx-book-card { margin: 0 0 14px; border-radius: 18px; background: var(--cx-card); border-color: var(--cx-line); }
 #cnr-root #cnr-downloads .cx-book-card.open { border-color: var(--cx-line); }
 #cnr-root #cnr-downloads .cx-offline-card, #cnr-root #cnr-downloads .cx-export-card { border-color: color-mix(in srgb, var(--cx-accent) 40%, var(--cx-line)); }
 #cnr-root #cnr-downloads .cx-book-head { padding: 16px 16px 14px; }
@@ -8552,11 +8550,70 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
 #cnr-root #cnr-downloads .cx-offline-range, #cnr-root #cnr-downloads .cx-export-range { gap: 6px; flex-wrap: wrap; }
 #cnr-root #cnr-downloads .cx-offline-range input, #cnr-root #cnr-downloads .cx-export-range input { width: 54px; padding: 8px 4px; }
 #cnr-root #cnr-downloads .cx-offline-range .cx-chip { padding: 6px 10px; font-size: 12.5px; }
-#cnr-root #cnr-bili-panel .bs-top > .cx-source:first-child { padding-bottom: 2px; }
-#cnr-root #cnr-bili-panel .bs-top > .cx-source:first-child .cx-row-label { display: none; }
 #cnr-root #cnr-downloads .cx-offline-range { gap: 5px; flex-wrap: nowrap; }
 #cnr-root #cnr-downloads .cx-offline-range input, #cnr-root #cnr-downloads .cx-export-range input { width: 48px; }
 #cnr-root #cnr-downloads .cx-offline-range .cx-chip { padding: 6px 9px; font-size: 12px; }
+#cnr-root .bs-off { padding: 16px; border-radius: 18px; background: var(--cx-card); box-shadow: inset 0 0 0 1px var(--cx-line); }
+#cnr-root .bs-off p { color: var(--cx-ink-2); font-size: 13px; line-height: 1.55; }
+#cnr-root .bs-off .cx-btn { align-self: flex-start; padding: 9px 18px; border-radius: 999px; }
+#cnr-root .bs-back { justify-content: center; }
+
+/* ============================================================
+   One look everywhere
+   Selected = accent tint with an accent ring. Containers = quiet rounded cards. Switches = recessed track.
+   Radii: cards 18, fields and tiles 12, buttons in rows and chips are pills.
+   ============================================================ */
+#cnr-root .cx-seg { gap: 4px; padding: 4px; border-radius: 14px; background: var(--cx-track); box-shadow: inset 0 0 0 1px var(--cx-line); }
+#cnr-root .cx-seg button { border-radius: 10px; font-weight: 550; }
+#cnr-root .cx-seg button[aria-pressed="true"], #cnr-root .cx-source .cx-seg button[aria-pressed="true"], #cnr-root .cx-downloads-tabs button[aria-pressed="true"] { background: var(--cx-sel); color: var(--cx-ink); font-weight: 650; box-shadow: inset 0 0 0 1px var(--cx-sel-ring); }
+#cnr-root .cx-seg button[aria-pressed="true"] .cx-icon { color: var(--cx-accent); }
+#cnr-root .cnr-tabs button[data-active="true"], #cnr-root .cnr-nav-tabs button.selected { background: var(--cx-sel); box-shadow: inset 0 0 0 1px var(--cx-sel-ring); }
+#cnr-root .cnr-tabs button[data-active="true"] .cx-icon, #cnr-root .cnr-nav-tabs button.selected .cx-icon { color: var(--cx-accent); }
+#cnr-root .cnr-tabs button, #cnr-root .cnr-nav-tabs button { border-radius: 12px; }
+#cnr-root .cx-btn { border-radius: 12px; }
+#cnr-root .cx-btn.cx-chip, #cnr-root .cx-row.cx-actions .cx-btn, #cnr-root .cx-popover .cx-btn.cx-wide { border-radius: 999px; }
+#cnr-root .cx-row.cx-actions .cx-btn { padding: 7px 14px; }
+#cnr-root .cx-ui input:where([type="search"], [type="text"], [type="url"], [type="number"]), #cnr-root .cx-ui select, #cnr-root .cx-ui textarea { border-radius: 12px; }
+#cnr-root .cx-menu-item { border-radius: 12px; }
+#cnr-root .cx-menu-item[aria-pressed="true"] { background: var(--cx-sel); box-shadow: inset 0 0 0 1px var(--cx-sel-ring); }
+
+/* Settings: each group is a card, like the Bilibili sync panel. */
+#cnr-root .cnr-settings-content .cx-group { margin-bottom: 14px; padding: 14px 16px 10px; border-radius: 18px; background: var(--cx-card); box-shadow: inset 0 0 0 1px var(--cx-line); }
+#cnr-root .cnr-settings-content .cx-group > :is(h3, summary) { padding: 0 0 6px; font-size: 14px; letter-spacing: .01em; }
+#cnr-root .cnr-settings-content details.cx-group:not([open]) { padding-bottom: 12px; }
+#cnr-root .cnr-settings-content details.cx-group:not([open]) > summary { padding-bottom: 0; }
+#cnr-root .cnr-settings-content .cx-group-body > * + * { border-top-color: var(--cx-line); }
+#cnr-root .cnr-settings-content { padding: 0 2px 32px 14px; }
+
+/* Library: the current chapter and rows use the same selected look. */
+#cnr-root .cx-book-card { border-radius: 18px; background: var(--cx-card); }
+
+/* No scrollbars in any panel; the fade says there is more. */
+#cnr-root .cnr-settings-content, #cnr-root .cnr-nav-list, #cnr-root #cnr-navigation .cnr-nav-list { scrollbar-width: none; scrollbar-gutter: auto; }
+#cnr-root .cnr-settings-content::-webkit-scrollbar, #cnr-root .cnr-nav-list::-webkit-scrollbar { display: none; }
+#cnr-root .cnr-nav-list, #cnr-root .cnr-settings-content { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 30px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 30px), transparent); }
+#cnr-root .cnr-nav-list { padding-bottom: 36px; }
+
+/* Quieter greys: cards sit just above the panel, switch tracks sit below it. */
+#cnr-root { --cx-card: color-mix(in srgb, var(--fg) 4%, transparent); --cx-track: color-mix(in srgb, var(--bg) 28%, transparent); --cx-sel: color-mix(in srgb, var(--cx-accent) 15%, transparent); --cx-sel-ring: color-mix(in srgb, var(--cx-accent) 32%, transparent); }
+#cnr-root .cx-seg { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 9%, transparent); }
+
+#cnr-root .cx-downloads-heading { margin: 18px 2px 8px; color: var(--cx-ink-2); font-size: 13px; font-weight: 650; }
+#cnr-root .cx-saved-video { display: block; margin: 10px 2px 2px; color: var(--cx-ink-2); font-size: 12px; }
+#cnr-root #cnr-downloads .cx-saved-book .cx-book-head { padding-bottom: 8px; }
+#cnr-root .cnr-nav-move { position: absolute !important; right: 38px; top: 8px; }
+#cnr-root .cnr-saved-row .cnr-nav-entry { padding-right: 76px; }
+#cnr-root .cx-move-list { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 2px 10px; }
+#cnr-root .cx-move-list > small { flex: 1 1 100%; color: var(--cx-ink-2); font-size: 12px; }
+
+#cnr-root #cnr-downloads .cx-queue { display: flex; flex-direction: column; gap: 10px; margin: 0 0 14px; padding: 14px 16px; border-radius: 18px; background: var(--cx-card); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cx-accent) 40%, var(--cx-line)); }
+#cnr-root .cx-queue-words { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+#cnr-root .cx-queue-words strong { font-size: 15px; font-variant-numeric: tabular-nums; }
+#cnr-root .cx-queue-words small { color: var(--cx-ink-2); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#cnr-root .cx-queue > i { display: block; height: 6px; border-radius: 999px; background: linear-gradient(to right, var(--cx-accent) var(--fill, 0%), color-mix(in srgb, var(--fg) 14%, transparent) var(--fill, 0%)); }
+#cnr-root .cx-queue .cx-chips { gap: 8px; }
+#cnr-root .cx-queue .cx-btn { padding: 7px 18px; border-radius: 999px; }
+#cnr-root #cnr-downloads .cx-book-chapters { margin-left: 0; padding-left: 0; border-left: 0; }
 
 `;
 
@@ -9811,12 +9868,16 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         const top = el("div");
         top.className = "bs-top";
         panel.append(top);
-        sourceSwitch(top);
         bsAudioSwitch(top);
         const scroller = el("div");
         scroller.className = "bs-scroll";
         panel.append(scroller);
-        noteText(scroller, nt("Text-to-speech is on. Choose Bilibili above to follow a video instead.", "目前使用語音朗讀。選擇上方的 Bilibili 以跟隨影片。"), { when: () => !bsOn });
+        const off = el("div");
+        off.className = "cx-row cx-stack bs-off";
+        off.append(el("strong", nt("Bilibili sync is off", "Bilibili 同步已關閉")), el("p", nt("The novel is being read aloud by text-to-speech. Switch to Bilibili to follow a video's audio instead.", "目前由語音朗讀小說。切換到 Bilibili 即可跟隨影片音訊。")));
+        textButton(off, nt("Use Bilibili audio", "使用 Bilibili 音訊"), () => { if (!bsOn) bsToggle(); }, "primary");
+        bind(off, () => { off.hidden = bsOn; });
+        scroller.append(off);
         const body = el("div");
         body.className = "bs-body";
         scroller.append(body);
@@ -9959,6 +10020,11 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         actionBar(trouble, [
             [nt("Copy diagnostics", "複製診斷資料"), () => copyText(bsDiagnosticText())]
         ]);
+
+        const back = el("div");
+        back.className = "cx-row bs-back";
+        textButton(back, nt("Use text-to-speech instead", "改用語音朗讀"), () => { if (bsOn) bsToggle(); }, "quiet");
+        body.append(back);
 
         let tabsShown = null;
         panel._refresh = () => {
@@ -10188,10 +10254,22 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
     function offlinePause() { offline.paused = true; offline.abort?.(); offlineRender(true); }
     function offlineCancelQueue() { offline.queue = []; offline.paused = true; offline.abort?.(); offlineRender(true); }
 
+    // Which novel this audio belongs to: the book that was open when it was saved.
+    function offlineNovel() {
+        try {
+            const registry = bookRegistry();
+            const group = registry.index[navBook];
+            return { novel: group || navBook, novelTitle: (registry.groups[group]?.title || bookTitle(document, location) || "").trim() };
+        } catch { return { novel: navBook, novelTitle: "" }; }
+    }
+    function offlineNovelTitle(part) {
+        try { return bookRegistry().groups[part.novel]?.title || part.novelTitle || ""; } catch { return part.novelTitle || ""; }
+    }
+
     async function offlineDownload({ id, video, page }) {
         const known = offline.parts.find(p => p.id === id);
         const part = known && known.state !== "done" ? known : {
-            id, bv: video.bv, aid: video.aid, cid: page.cid, page: page.page, title: video.title, partTitle: page.part,
+            id, bv: video.bv, aid: video.aid, cid: page.cid, page: page.page, title: video.title, partTitle: page.part, ...offlineNovel(),
             duration: page.duration, added: Date.now(), state: "downloading", size: 0, chunks: 0, bytes: 0, cues: []
         };
         part.state = "downloading";
@@ -10530,27 +10608,38 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
             }
         }
 
-        // The queue
+        // The queue: one card at the top, so progress is in view whatever the list below is doing
         if (offline.queue.length) {
-            const bar = el("div");
-            bar.className = "cx-chips";
+            const card = el("section");
+            card.className = "cx-queue";
             const job = offline.queue.find(j => j.id === offline.current) || offline.queue[0];
-            const pct = Math.round((offline.progress[job.id] || 0) * 100);
-            bar.append(el("span", offline.paused ? nt(`Paused · ${plural(offline.queue.length, "part")} waiting`, `已暫停 · 尚有 ${offline.queue.length} 個分P`) : nt(`Downloading P${job.page.page} · ${pct}% · ${offline.queue.length} left`, `下載中 P${job.page.page} · ${pct}% · 剩 ${offline.queue.length} 個`)));
-            if (offline.running && !offline.paused) textButton(bar, nt("Pause", "暫停"), offlinePause, "chip");
-            else textButton(bar, nt("Resume", "繼續"), offlineRun, "chip");
-            textButton(bar, nt("Cancel", "取消"), offlineCancelQueue, "chip");
-            list.append(bar);
+            const frac = Math.min(1, offline.progress[job.id] || 0), pct = Math.round(frac * 100);
+            const running = offline.running && !offline.paused;
+            const words = el("div");
+            words.className = "cx-queue-words";
+            words.append(el("strong", offline.paused ? nt("Paused", "已暫停") : nt(`Downloading P${job.page.page} · ${pct}%`, `下載中 P${job.page.page} · ${pct}%`)),
+                el("small", nt(`${plural(offline.queue.length, "part")} left`, `剩 ${offline.queue.length} 個分P`) + (job.video?.title ? " · " + job.video.title : "")));
+            const bar = el("i");
+            bar.style.setProperty("--fill", pct + "%");
+            const actions = el("div");
+            actions.className = "cx-chips";
+            if (running) textButton(actions, nt("Pause", "暫停"), offlinePause, "chip");
+            else textButton(actions, nt("Resume", "繼續"), offlineRun, "primary");
+            textButton(actions, nt("Cancel", "取消"), offlineCancelQueue, "chip");
+            card.append(words, bar, actions);
+            list.prepend(card);
         }
         for (const [id, message] of Object.entries(offline.errors)) list.append(Object.assign(el("p", `${id}: ${message}`), { className: "cx-history-hint cx-offline-error" }));
         if (offline.problem) list.append(Object.assign(el("p", offline.problem), { className: "cx-history-hint cx-offline-error" }));
 
-        // Saved parts, grouped by video
+        // Saved parts, grouped by the novel they belong to (the open book first), then by video
+        const here = offlineNovel().novel;
         const groups = new Map();
-        for (const part of offline.parts) { if (!groups.has(part.bv)) groups.set(part.bv, []); groups.get(part.bv).push(part); }
+        for (const part of offline.parts) { const key = part.novel || ""; if (!groups.has(key)) groups.set(key, []); groups.get(key).push(part); }
         if (!groups.size) { list.append(Object.assign(el("p", nt("Nothing saved yet.", "尚未儲存任何分P。")), { className: "cx-history-hint" })); return; }
+        const ordered = [...groups].sort((a, b) => (b[0] === here) - (a[0] === here) || (a[0] === "") - (b[0] === ""));
         const positions = offlinePositions();
-        for (const [bv, parts] of groups) {
+        for (const [novel, parts] of ordered) {
             const card = el("section");
             card.className = "cx-book-card open";
             list.append(card);
@@ -10559,7 +10648,7 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
             const words = el("div");
             words.className = "cx-book-words";
             const doneParts = parts.filter(p => p.state === "done");
-            words.append(Object.assign(el("strong", parts[0].title), { className: "cx-book-title" }),
+            words.append(Object.assign(el("strong", novel ? (offlineNovelTitle(parts[0]) || parts[0].title) : nt("Not linked to a book", "未連結到書")), { className: "cx-book-title" }),
                 el("small", nt(`${plural(doneParts.length, "part")} saved · ${offlineBytes(doneParts.reduce((n, p) => n + p.size, 0))}`, `已儲存 ${doneParts.length} 個分P · ${offlineBytes(doneParts.reduce((n, p) => n + p.size, 0))}`)));
             head.append(words);
             card.append(head);
@@ -10569,7 +10658,21 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
             const rows = el("div");
             rows.className = "cx-book-chapters";
             body.append(rows);
+            if (!novel) {
+                const adopt = el("div");
+                adopt.className = "cx-chips";
+                adopt.append(Object.assign(el("p", nt("These were saved before audio was filed under a book.", "這些是在音訊按書分類之前儲存的。")), { className: "cx-history-hint" }));
+                textButton(adopt, nt("Add them to the open book", "加入目前開啟的書"), async () => {
+                    const mine = offlineNovel();
+                    for (const part of parts) { Object.assign(part, mine); await offlinePutPart(part); }
+                    offlineRender(true);
+                }, "chip");
+                rows.before(adopt);
+            }
+            const videos = new Set(parts.map(p => p.bv));
+            let lastVideo = null;
             for (const part of parts) {
+                if (videos.size > 1 && part.bv !== lastVideo) { lastVideo = part.bv; rows.append(Object.assign(el("small", part.title), { className: "cx-saved-video" })); }
                 const row = navRow(rows, "cnr-saved-row");
                 const playing = offline.on && offline.key === part.id;
                 const b = button(row, "", () => part.state === "done" ? offlinePlay(part.id) : offlineRun());
@@ -10585,6 +10688,26 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
                     const places = offlinePositions(); delete places[part.id]; GM_setValue(OFF_POS, places);
                     offlineRefresh();
                 }, "mini").classList.add("cnr-nav-delete");
+                iconButton(row, "book", nt("Move to another book", "移到其他書"), () => { offline.moving = offline.moving === part.id ? "" : part.id; offlineRender(true); }, "mini").classList.add("cnr-nav-move");
+                if (offline.moving === part.id) {
+                    const choose = el("div");
+                    choose.className = "cx-move-list";
+                    choose.append(el("small", nt("Move this audio to:", "把此音訊移到：")));
+                    const registry = bookRegistry();
+                    const targets = Object.entries(registry.groups).map(([id, g]) => [id, g.title]).filter(([id, title]) => title && id !== part.novel);
+                    targets.sort((a, b) => (b[0] === here) - (a[0] === here) || a[1].localeCompare(b[1], "zh-Hant"));
+                    if (part.novel) targets.push(["", nt("Not linked to a book", "未連結到書")]);
+                    if (!targets.length) choose.append(el("small", nt("No other books yet. Open the other book's page once so it appears here.", "尚無其他書。請先開啟另一本書的頁面。")));
+                    for (const [id, title] of targets) {
+                        textButton(choose, title, async () => {
+                            part.novel = id; part.novelTitle = id ? title : "";
+                            await offlinePutPart(part);
+                            offline.moving = "";
+                            offlineRender(true);
+                        }, "chip");
+                    }
+                    row.after(choose);
+                }
             }
         }
     }
@@ -10642,13 +10765,17 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         if (!panel) return;
         for (const b of panel.querySelectorAll(".cx-downloads-tabs button")) b.setAttribute("aria-pressed", String(b.dataset.tab === downloads.tab));
         const { list, meta } = downloads, scroll = list.scrollTop;
+        // A tick redraws the drawer; both scroll positions (the drawer's and the part list's) stay where they were.
+        const inner = list.querySelector(".cx-offline-parts")?.scrollTop || 0;
         list.replaceChildren();
         meta.textContent = "";
         if (downloads.tab === "text") {
-            meta.textContent = nt("Saves a book's chapters into the offline app.", "把書的章節儲存到離線 App。");
+            meta.textContent = nt("Saves a book's chapters into a file the offline app can add.", "把書的章節儲存到離線 App。");
             renderTextExport(list);
         } else renderOffline(list, meta);
         list.scrollTop = scroll;
+        const parts = list.querySelector(".cx-offline-parts");
+        if (parts) parts.scrollTop = inner;
     }
 
     // Redraws only while the drawer is showing.
@@ -10662,12 +10789,11 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
     // =====================================
     // Chapters are fetched here (this website allows it) and each one is kept the moment it arrives, in this
     // browser's storage. Stopping, closing the page or a failed request loses nothing: saving again carries on with
-    // the chapters that are missing. What is kept is handed to the app as often as asked, as one book.
+    // the chapters that are missing. A saved book leaves as one file that the app adds. Which books are saved
+    // (not their text) is noted in storage shared by every website, so Downloads lists them wherever you are.
 
-    const APP_OUTBOX = "cnr-outbox-v1";
-    const APP_CHUNK = 3 * 1024 * 1024;
-    const APP_OUTBOX_LIMIT = 40 * 1024 * 1024;
-    const appPack = { from: "", to: "", count: "", state: "idle", done: 0, total: 0, fresh: 0, message: "", sent: false, stop: false, loaded: "", saved: { count: 0, bytes: 0, min: 0, max: 0 }, have: new Set() };
+    const APP_INDEX = "cnr-saved-index-v1";
+    const appPack = { from: "", to: "", count: "", state: "idle", done: 0, total: 0, fresh: 0, message: "", stop: false, loaded: "", saved: { count: 0, bytes: 0, min: 0, max: 0 }, have: new Set() };
 
     function appHash(text) {
         let h = 5381;
@@ -10736,11 +10862,18 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
             appPack.have = new Set(rows.map(r => r.url));
         } catch { appPack.saved = { count: 0, bytes: 0, min: 0, max: 0 }; appPack.have = new Set(); }
         appPack.loaded = id;
+        // Keep the shared list of saved books in step with what is really here.
+        try {
+            if (appPack.saved.count) {
+                const db = await appDb();
+                const book = await appReq(db.transaction("books").objectStore("books").get(id));
+                appIndexSet(id, { title: book?.title || bookTitle(document, location) || location.hostname, host: book?.host || location.hostname.replace(/^www\./, ""), url: appIndexAll()[id]?.url || location.href, count: appPack.saved.count, bytes: appPack.saved.bytes });
+            } else appIndexSet(id, null);
+        } catch { }
     }
 
     // Everything saved for the book, as one file's worth of chapters in reading order.
-    async function appBuildPack() {
-        const id = appHash(navBook);
+    async function appBuildPack(id = appHash(navBook)) {
         const db = await appDb();
         const [rows, bodies, book] = await Promise.all([
             appIndex(id),
@@ -10749,31 +10882,20 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         ]);
         const text = new Map(bodies.map(b => [b.key, b.paragraphs]));
         const chapters = rows.sort((a, b) => a.n - b.n).map(r => ({ n: r.n, title: r.title, paragraphs: text.get(r.key) || [] })).filter(c => c.paragraphs.length);
-        return { format: "cnr-book", v: 1, id, title: book?.title || bookTitle(document, location) || location.hostname, host: book?.host || location.hostname.replace(/^www\./, ""), source: navBook, saved: Date.now(), cover: book?.cover || "", chapters };
+        return { format: "cnr-book", v: 1, id, title: book?.title || bookTitle(document, location) || location.hostname, host: book?.host || location.hostname.replace(/^www\./, ""), source: book?.source || navBook, saved: Date.now(), cover: book?.cover || "", chapters };
     }
 
-    // Leaves what is saved in the outbox for the app's page, in pieces small enough for the script's storage.
-    async function appSend() {
-        appPack.sent = false;
-        if (typeof GM_setValue !== "function") return;
+    // The list of saved books, shared by every website: { id: { title, host, origin, url, count, bytes, time } }.
+    function appIndexAll() {
+        try { return JSON.parse(GM_getValue(APP_INDEX, "{}") || "{}") || {}; } catch { return {}; }
+    }
+    function appIndexSet(id, fields) {
         try {
-            const pack = await appBuildPack();
-            const box = JSON.parse(GM_getValue(APP_OUTBOX, "[]") || "[]").filter(p => p.id !== pack.id);
-            if (!pack.chapters.length) { GM_setValue(APP_OUTBOX, JSON.stringify(box)); return; }
-            const pieces = [];
-            let current = [], size = 0;
-            for (const c of pack.chapters) {
-                const bytes = c.paragraphs.reduce((n, p) => n + p.length * 3, 0) + 200;
-                if (current.length && size + bytes > APP_CHUNK) { pieces.push(current); current = []; size = 0; }
-                current.push(c); size += bytes;
-            }
-            if (current.length) pieces.push(current);
-            const entries = pieces.map((chapters, k) => ({ ...pack, chapters, cover: k === 0 ? pack.cover : "", oid: pack.id + "#" + k }));
-            const text = JSON.stringify([...box, ...entries]);
-            if (text.length > APP_OUTBOX_LIMIT) return;
-            GM_setValue(APP_OUTBOX, text);
-            appPack.sent = true;
-        } catch { /* the file still works */ }
+            const all = appIndexAll();
+            if (fields && fields.count > 0) all[id] = { ...all[id], ...fields, origin: location.origin, time: Date.now() };
+            else delete all[id];
+            GM_setValue(APP_INDEX, JSON.stringify(all));
+        } catch { /* the list is only a convenience */ }
     }
 
     async function appCover() {
@@ -10819,7 +10941,7 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
 
     async function appSaveRun() {
         if (appPack.state === "running") return;
-        Object.assign(appPack, { state: "running", done: 0, total: 0, fresh: 0, message: "", sent: false, stop: false });
+        Object.assign(appPack, { state: "running", done: 0, total: 0, fresh: 0, message: "", stop: false });
         appRender();
         const id = appHash(navBook);
         try {
@@ -10899,7 +11021,7 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
             }
             if (appPack.fresh && !book.cover) { book.cover = await appCover(); if (book.cover) await appPutBook(book); }
             await appLoadSaved();
-            await appSend();
+            appIndexSet(id, { title: book.title, host: book.host, url: location.href, count: appPack.saved.count, bytes: appPack.saved.bytes });
             const stopped = appPack.stop;
             appPack.state = stopped ? "stopped" : "done";
             const kept = nt(`${plural(appPack.saved.count, "chapter")} kept on this device`, `此裝置已保存 ${appPack.saved.count} 章`);
@@ -10914,20 +11036,53 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         appRender();
     }
 
-    async function appDownloadFile() {
-        const pack = await appBuildPack();
+    async function appDownloadFile(id = appHash(navBook)) {
+        const pack = await appBuildPack(id);
         if (!pack.chapters.length) return;
         downloadFile(`${pack.title.replace(/[^\p{L}\p{N} ._-]/gu, "") || "book"}.cnrbook.json`, JSON.stringify(pack));
     }
 
-    async function appDelete() {
-        if (!confirm(nt(`Delete the ${appPack.saved.count} chapters saved on this device for this book? Chapters already in the app stay there until you remove them in the app.`, `要刪除此裝置為本書保存的 ${appPack.saved.count} 章嗎？App 內已有的章節不受影響，需在 App 內另行移除。`))) return;
-        const id = appHash(navBook);
+    async function appDelete(id = appHash(navBook), title = "") {
+        const count = id === appHash(navBook) ? appPack.saved.count : (appIndexAll()[id]?.count || 0);
+        if (!confirm(nt(`Delete the ${count} chapters of ${title || "this book"} saved on this device? Chapters already added to the app stay there until you remove them in the app.`, `要刪除此裝置保存的${title ? "《" + title + "》" : "本書"} ${count} 章嗎？已加入 App 的章節要在 App 內移除。`))) return;
         await appForget(id);
-        try { GM_setValue(APP_OUTBOX, JSON.stringify(JSON.parse(GM_getValue(APP_OUTBOX, "[]") || "[]").filter(p => p.id !== id))); } catch { }
-        Object.assign(appPack, { state: "idle", message: nt("Deleted.", "已刪除。"), sent: false });
+        appIndexSet(id, null);
+        Object.assign(appPack, { state: "idle", message: nt("Deleted.", "已刪除。") });
         await appLoadSaved();
         appRender();
+    }
+
+    // Every other saved book, whichever website it was saved on.
+    function appOtherBooks(list, currentId) {
+        const others = Object.entries(appIndexAll()).filter(([id]) => id !== currentId).sort((a, b) => (b[1].time || 0) - (a[1].time || 0));
+        if (!others.length) return;
+        list.append(Object.assign(el("h3", nt("Other saved books", "其他已保存的書")), { className: "cx-downloads-heading" }));
+        for (const [id, book] of others) {
+            const here = book.origin === location.origin;
+            const card = el("section");
+            card.className = "cx-book-card open cx-saved-book";
+            const head = el("div");
+            head.className = "cx-book-head";
+            const words = el("div");
+            words.className = "cx-book-words";
+            words.append(Object.assign(el("strong", book.title || id), { className: "cx-book-title" }),
+                el("small", `${plural(book.count, "chapter")} · ${offlineBytes(book.bytes || 0)} · ${book.host || ""}`));
+            head.append(words);
+            const body = el("div");
+            body.className = "cx-book-body";
+            const row = el("div");
+            row.className = "cx-chips";
+            if (here) {
+                textButton(row, nt("Download file", "下載檔案"), () => appDownloadFile(id), "chip");
+                textButton(row, nt("Delete saved chapters", "刪除已保存章節"), () => appDelete(id, book.title), "chip");
+            } else {
+                body.append(Object.assign(el("p", nt(`These chapters are stored on ${book.host}. Open that website's reader to download or delete them.`, `這些章節存放在 ${book.host}，請在該網站的閱讀器中下載或刪除。`)), { className: "cx-history-hint" }));
+                if (book.url) textButton(row, nt("Open that website", "開啟該網站"), () => window.open(book.url, "_blank", "noopener"), "chip");
+            }
+            body.append(row);
+            card.append(head, body);
+            list.append(card);
+        }
     }
 
     function renderTextExport(list) {
@@ -10943,7 +11098,7 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         head.className = "cx-book-head";
         const words = el("div");
         words.className = "cx-book-words";
-        words.append(Object.assign(el("strong", nt("Novel text for the offline app", "小說文字（離線 App）")), { className: "cx-book-title" }),
+        words.append(Object.assign(el("strong", nt("Save this book's text", "儲存本書文字")), { className: "cx-book-title" }),
             el("small", listed ? nt(`${plural(rows.length, "chapter")} in this book's contents`, `此書目錄共 ${rows.length} 章`)
                 : nt("This website's full contents list is not available, so saving starts at the chapter you are reading.", "此網站沒有完整目錄，所以會從目前閱讀的章節開始儲存。")));
         head.append(words);
@@ -10992,52 +11147,23 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         if (running) note(nt(`Saving ${appPack.done} of ${appPack.total} · ${plural(appPack.fresh, "new chapter")} so far. Stop any time: nothing is lost.`, `儲存中 ${appPack.done} / ${appPack.total} · 新增 ${appPack.fresh} 章。可隨時停止，已存的不會遺失。`));
         else if (appPack.message) note(appPack.message, appPack.state === "error" ? "cx-offline-error" : "");
         if (!running && saved.count) {
-            if (appPack.sent) note(nt("Ready for the app: open the app's page in this browser and it will pick the book up.", "已備妥給 App：在此瀏覽器開啟 App 頁面即會自動匯入。"));
+            note(nt("Download the file, then add it in the app (Choose book files).", "下載檔案後，在 App 內選擇書籍檔案加入。"));
             const row = el("div");
             row.className = "cx-chips";
-            textButton(row, nt("Send to app again", "再次送給 App"), async () => { await appSend(); appPack.message = appPack.sent ? nt("Sent. Open the app's page to import it.", "已送出，請開啟 App 頁面匯入。") : nt("Too large to leave for the app. Use Download file.", "資料太大無法送出，請用「下載檔案」。"); appRender(); }, "chip");
-            textButton(row, nt("Download file", "下載檔案"), appDownloadFile, "chip");
-            textButton(row, nt("Delete saved chapters", "刪除已保存章節"), appDelete, "chip");
+            textButton(row, nt("Download file", "下載檔案"), () => appDownloadFile(), "chip");
+            textButton(row, nt("Delete saved chapters", "刪除已保存章節"), () => appDelete(), "chip");
             body.append(row);
         }
         list.append(card);
+        appOtherBooks(list, id);
         if (!navDirectoryLoaded && !appPack.asked) { appPack.asked = true; navLoadDirectory().then(appRender); }
     }
 
-
     // =====================================
-    // The offline app's pages, seen from Tampermonkey
+    // The offline app's saved chapters, seen from Tampermonkey
     // =====================================
-    // The app is a thin shell: the library page and a plain-text copy of each saved chapter. The reader itself is
-    // this script, so there is one copy to keep up to date.
-    //  - On a saved chapter's page (<meta name="cnr-app" content="book">) the reader simply opens (appModeStart).
-    //  - On the library page (content="library") the script only passes the page what a web page cannot reach:
-    //    the chapters left in the outbox, and how far each book has been read.
-
-    function appBridgeRun() {
-        if (typeof GM_info === "undefined" || document.querySelector('meta[name="cnr-app"]')?.content !== "library") return false;
-        const say = (id, event, data = {}) => window.postMessage({ cnrApp: 1, dir: "res", id, event, ...data }, "*");
-        window.addEventListener("message", e => {
-            const m = e.data;
-            if (e.source !== window || !m || m.cnrApp !== 1 || m.dir !== "req") return;
-            if (m.op === "hello") return say(m.id, "hello", { version: GM_info?.script?.version || "" });
-            if (m.op === "outbox") {
-                try { return say(m.id, "outbox", { text: GM_getValue("cnr-outbox-v1", "[]") || "[]" }); } catch { return say(m.id, "outbox", { text: "[]" }); }
-            }
-            if (m.op === "progress") {
-                try { return say(m.id, "progress", { text: GM_getValue("cnr-progress-v1", "{}") || "{}" }); } catch { return say(m.id, "progress", { text: "{}" }); }
-            }
-            if (m.op === "outbox-clear") {
-                try {
-                    const left = JSON.parse(GM_getValue("cnr-outbox-v1", "[]") || "[]").filter(p => !m.ids.includes(p.oid || p.id));
-                    GM_setValue("cnr-outbox-v1", JSON.stringify(left));
-                } catch { /* nothing to clear */ }
-                return say(m.id, "outbox-clear");
-            }
-        });
-        window.postMessage({ cnrApp: 1, dir: "res", id: 0, event: "ready" }, "*");
-        return true;
-    }
+    // The app is a plain bookshelf: it keeps the chapters you add from a book file and shows each one as a simple
+    // text page. The reader is this script, so there is only one copy to keep up to date.
 
     // A saved chapter: open the reader at once; closing it goes back to the library.
     function appModeStart() {
