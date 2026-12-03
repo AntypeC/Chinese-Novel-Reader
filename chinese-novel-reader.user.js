@@ -3,17 +3,77 @@
 // @namespace    local.novelreader
 // @version      3.1.0
 // @description  Continuous novel reader with dialogue grouping, adjustable gaps and TTS prefetch
-// @match        https://ixdzs.tw/*
-// @match        https://www.ixdzs.tw/*
-// @match        https://twp.zhys.tw/*
-// @match        https://novel543.com/*
-// @match        https://www.novel543.com/*
-// @match        https://biquges123.com/*
-// @match        https://www.biquges123.com/*
+// @match        *://*.ixdzs.tw/*
+// @match        *://*.ixdzs8.com/*
+// @match        *://*.twkan.com/*
+// @match        *://*.czbooks.net/*
+// @match        *://*.69shuba.com/*
+// @match        *://*.69shuba.cx/*
+// @match        *://*.69xinshu.com/*
+// @match        *://*.uukanshu.com/*
+// @match        *://*.uukanshu.net/*
+// @match        *://*.uuks.org/*
+// @match        *://*.99csw.com/*
+// @match        *://*.hjwzw.com/*
+// @match        *://*.ttkan.co/*
+// @match        *://*.zhys.tw/*
+// @match        *://*.novel543.com/*
+// @match        *://*.hetubook.com/*
+// @match        *://*.esjzone.cc/*
+// @match        *://*.biquges123.com/*
+// @match        *://*.xbiquge.so/*
+// @match        *://*.xbiquge.la/*
+// @match        *://*.shuquge.com/*
+// @match        *://*.biqukan.com/*
+// @match        *://*.23qb.com/*
+// @match        *://*.x23qb.com/*
+// @match        *://*.shuhaige.net/*
+// @match        *://*.81zw.com/*
+// @match        *://*.qb5.tw/*
+// @match        *://*.piaotia.com/*
+// @match        *://*.ptwxz.com/*
+// @match        *://*.kanunu8.com/*
+// @match        *://*.wenku8.net/*
+// @match        *://*.linovelib.com/*
+// @match        *://*.sfacg.com/*
 // @match        https://www.bilibili.com/video/*
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_addValueChangeListener
+// @connect      self
+// @connect      ixdzs.tw
+// @connect      ixdzs8.com
+// @connect      twkan.com
+// @connect      czbooks.net
+// @connect      69shuba.com
+// @connect      69shuba.cx
+// @connect      69xinshu.com
+// @connect      uukanshu.com
+// @connect      uukanshu.net
+// @connect      uuks.org
+// @connect      99csw.com
+// @connect      hjwzw.com
+// @connect      ttkan.co
+// @connect      zhys.tw
+// @connect      novel543.com
+// @connect      hetubook.com
+// @connect      esjzone.cc
+// @connect      biquges123.com
+// @connect      xbiquge.so
+// @connect      xbiquge.la
+// @connect      shuquge.com
+// @connect      biqukan.com
+// @connect      23qb.com
+// @connect      x23qb.com
+// @connect      shuhaige.net
+// @connect      81zw.com
+// @connect      qb5.tw
+// @connect      piaotia.com
+// @connect      ptwxz.com
+// @connect      kanunu8.com
+// @connect      wenku8.net
+// @connect      linovelib.com
+// @connect      sfacg.com
 // @connect      api.bilibili.com
 // @connect      hdslb.com
 // @connect      aisubtitle.hdslb.com
@@ -22,13 +82,6 @@
 // @require      https://cdn.jsdelivr.net/npm/pinyin-pro@3.26.0/dist/index.js
 // @grant        GM_xmlhttpRequest
 // @grant        unsafeWindow
-// @connect      ixdzs.tw
-// @connect      www.ixdzs.tw
-// @connect      twp.zhys.tw
-// @connect      novel543.com
-// @connect      www.novel543.com
-// @connect      biquges123.com
-// @connect      www.biquges123.com
 // @connect      127.0.0.1
 // @connect      www.mdbg.net
 // @connect      www.moedict.tw
@@ -38,7 +91,6 @@
 // @connect      upload.wikimedia.org
 // @run-at       document-idle
 // ==/UserScript==
-
 (() => {
     "use strict";
 
@@ -268,21 +320,69 @@
         }
     }
 
+    // =====================================
+    // Which pages are chapters
+    // =====================================
+    // The script runs on the websites listed in its header. On those it recognises a chapter by the shape of its
+    // address and follows the "next chapter" link the page itself offers, so a new website needs only its
+    // @match line (and @connect line) added to the header.
+
+    const registrableHost = host => {
+        const labels = host.replace(/^www\./, "").split(".");
+        const tail = labels.slice(-2);
+        return labels.length > 2 && /^(com|net|org|co|gov|edu)$/.test(tail[0]) && tail[1].length === 2 ? labels.slice(-3).join(".") : tail.join(".");
+    };
+
+    const sameSite = (a, b) => registrableHost(a) === registrableHost(b);
+
+    // Any address that is not a list, an index or the site root. It is only ever used on a link the page itself
+    // calls "next" or "previous", or whose title is a numbered chapter, so it need not be strict.
+    function chapterShape(u) {
+        const last = u.pathname.split("/").filter(Boolean).pop() || "";
+        return !!last && !/^(index|list|dir|catalog|catalogue|toc|mulu|chapters?|all|info|bookinfo|book|novel|read|txt|home|search|login|register|user|bookcase|shelf)(\.\w+)?$/i.test(last);
+    }
+
     function validChapter(url) {
         try {
             const u = new URL(url);
-
-            const supportedHost =
-                /(^|\.)(ixdzs\.tw|zhys\.tw|novel543\.com|biquges123\.com)$/
-                    .test(u.hostname);
-
-            return supportedHost &&
-                (/\.html?$/i.test(u.pathname) ||
-                 (/^(?:www\.)?biquges123\.com$/i.test(u.hostname) && /^\/\d+\/\d+\/?$/.test(u.pathname)));
+            if (!/^https?:$/.test(u.protocol)) return false;
+            return sameSite(u.hostname, location.hostname) && chapterShape(u);
         } catch {
             return false;
         }
     }
+
+    // Addresses that only look like chapters (a saved library may name other websites).
+    function looksLikeChapter(url) {
+        try { return chapterShape(new URL(url)); } catch { return false; }
+    }
+
+    // Advertising and site notices that sit inside the text of many sites.
+    function junkLine(line) {
+        if (line.length > 70) return false;
+        return /(请|請)?(收藏|记住|記住|牢记|牢記|加入书签|加入書籤).{0,16}(网址|網址|域名|本站|书签|書籤)/.test(line)
+            || /(天才|一秒).{0,6}(记住|記住)/.test(line)
+            || /(手机|手機|移动|移動)(用户|端|版)?.{0,8}(请|請)?(浏览|瀏覽|阅读|閱讀|访问|訪問)/.test(line)
+            || /(本章|本節|本节)(未完|还有|還有).{0,12}(下一页|下一頁|继续|繼續)/.test(line)
+            || /^(温馨提示|溫馨提示|友情提示|提示：|最新网址|最新網址|域名|新书推荐|新書推薦|推荐阅读|推薦閱讀)/.test(line)
+            || /^(https?:\/\/|www\.)\S+$/i.test(line)
+            || /^[（(]?(本章完|未完待续|未完待續|待续|待續)[）)]?$/.test(line)
+            || /(最新章节|最新章節).{0,10}(无弹窗|無彈窗|全文阅读|全文閱讀)/.test(line);
+    }
+
+    // A "next chapter" address the page keeps in a script rather than in a link.
+    function scriptLink(doc, current, names) {
+        const pattern = new RegExp(`(?:${names})\\s*[=:]\\s*["']([^"']+)["']`, "i");
+        for (const script of doc.querySelectorAll("script:not([src])")) {
+            const found = pattern.exec(script.textContent || "");
+            const url = found && urlOf(found[1], current);
+            if (url && validChapter(url) && url !== current) return url;
+        }
+        const link = doc.querySelector('link[rel="next"][href]');
+        const url = link && urlOf(link.getAttribute("href"), current);
+        return url && names.includes("next") && validChapter(url) && url !== current ? url : null;
+    }
+
 
     function http(url, options = {}) {
         let handle;
@@ -352,8 +452,18 @@
     const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
     const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2);
 
+    // The reading library (bookmarks, notes, positions, history, time read, which sites hold which book) is kept
+    // in the userscript's own storage, which every website the script runs on shares. Everything else
+    // (settings and so on) stays with the website it was set on.
+    const SHARED_KEYS = new Set(["cnr-bookmarks-v1", "cnr-annotations-v1", "cnr-progress-v1", "cnr-chapters-v1", "cnr-stats-v1", "cnr-books-v1"]);
+    const sharedStore = typeof GM_getValue === "function" && typeof GM_setValue === "function";
+
     function readStore(key, fallback) {
         try {
+            if (sharedStore && SHARED_KEYS.has(key)) {
+                const raw = GM_getValue(key, undefined);
+                return raw === undefined || raw === null ? fallback : JSON.parse(raw);
+            }
             const value = JSON.parse(localStorage.getItem(key));
             return value ?? fallback;
         } catch {
@@ -363,12 +473,43 @@
 
     function writeStore(key, value) {
         try {
+            if (sharedStore && SHARED_KEYS.has(key)) { GM_setValue(key, JSON.stringify(value)); return true; }
             localStorage.setItem(key, JSON.stringify(value));
             return true;
         } catch {
             return false;
         }
     }
+
+    // What this website saved in its own storage before the library was shared is merged in, once per website.
+    function importLocalLibrary() {
+        if (!sharedStore) return;
+        const flag = "cnr-imported:" + location.origin;
+        try {
+            if (GM_getValue(flag, false)) return;
+            for (const key of SHARED_KEYS) {
+                let local;
+                try { local = JSON.parse(localStorage.getItem(key)); } catch { continue; }
+                if (!local) continue;
+                const shared = readStore(key, null);
+                let merged = local;
+                if (Array.isArray(local)) {
+                    const map = new Map((Array.isArray(shared) ? shared : []).map(r => [r.id, r]));
+                    for (const r of local) if (r && !map.has(r.id)) map.set(r.id, r);
+                    merged = [...map.values()];
+                } else if (shared && typeof shared === "object") {
+                    merged = { ...shared };
+                    for (const [k, v] of Object.entries(local)) {
+                        if (key === "cnr-stats-v1") merged[k] = Math.max(Number(merged[k]) || 0, Number(v) || 0);
+                        else if (!(merged[k]?.time > v?.time)) merged[k] = v;
+                    }
+                }
+                writeStore(key, merged);
+            }
+            GM_setValue(flag, true);
+        } catch (error) { console.warn("[Novel Reader] Could not import the saved library", error); }
+    }
+    importLocalLibrary();
 
     // Script conversion uses the OpenCC library the script already requires.
     const scriptConverters = {};
@@ -400,7 +541,7 @@
     function findSentence(items, line, quote) {
         const variants = quoteVariants(quote);
         const matches = node => variants.includes(node?.textContent.trim());
-        return matches(items[line]) ? items[line] : items.find(matches) || null;
+        return (matches(items[line]) ? items[line] : items.find(matches)) || looseSentence(items, quote) || null;
     }
 
     function relativeLuminance(hex) {
@@ -444,13 +585,36 @@
         return cfg.muted ? 0 : clampNumber(Number(cfg.volume) / 100 || 0, 0, 1);
     }
 
-    function bookTitle() {
-        const meta = document.querySelector(
-            'meta[property="og:novel:book_name"],meta[property="og:book:title"]')?.content;
-        if (meta) return clean(meta);
-        const parts = document.title.split(/[_|｜\-－—]+/).map(clean).filter(Boolean);
-        const candidate = parts.find((part, i) => i > 0 && !/第.{1,12}[章節节回]|最新章節|最新章节|小說網|小说网|電子書|电子书/.test(part));
-        return candidate || location.hostname.replace(/^www\./, "");
+    function bookTitle(doc = document, loc = location, bookPage = false) {
+        const host = loc.hostname.replace(/^www\./, "");
+        const siteWord = /^(首頁|首页|主頁|主页|主頁面|home|index|目錄|目录|書架|书架|排行榜?|分類|分类|返回|登入|登录|註冊|注册|搜索|搜尋|我的|男生|女生|全部)$|小說網|小说网|電子書|电子书|書院|书院|閱讀|阅读|文學|文学|書屋|书屋|書城|书城|書庫|书库|書吧|书吧|筆趣|笔趣|最新章節|最新章节|免費|免费|在線|在线|全文|\.(com|net|org|tw|cc|co|la|me|info)\b/i;
+        const chapterWord = /第\s*[\d零〇一二三四五六七八九十百千萬万兩两]+\s*[章節节回话話]|^\s*chapter\s*\d+/i;
+        // A name with the chapter part cut off: "蟲真人 第二百節：春秋蟬！" gives "蟲真人".
+        const bare = text => clean(String(text || "").replace(/\s*(第\s*[\d零〇一二三四五六七八九十百千萬万兩两]+\s*[章節节回话話]|chapter\s*\d+).*$/i, "")).replace(/(最新章[節节]|章[節节]目[錄录]|章[節节]列表|全文[閱阅]讀?|[在線线]+[閱阅]讀?|目[錄录])$/, "").replace(/[《》「」『』]/g, "").trim();
+        const ok = text => text && text.length >= 2 && text.length <= 40 && !siteWord.test(text) && !chapterWord.test(text) && text.toLowerCase() !== host && text.toLowerCase() !== host.split(".")[0];
+        const meta = doc.querySelector('meta[property="og:novel:book_name"],meta[property="og:book:title"],meta[name="book_name"]')?.content;
+        if (meta && clean(meta)) return clean(meta);
+        // Structured data and the breadcrumb often name the book plainly.
+        for (const script of doc.querySelectorAll('script[type="application/ld+json"]')) {
+            try { const walk = x => Array.isArray(x) ? x.map(walk).find(Boolean) : x && typeof x === "object" ? ((/Book|Novel/i.test(String(x["@type"])) && ok(clean(x.name))) ? clean(x.name) : (walk(x.isPartOf) || walk(x.itemListElement) || walk(x.item))) : null; const found = walk(JSON.parse(script.textContent)); if (found) return found; } catch { }
+        }
+        // A link back to the folder this chapter sits in is the book's own page.
+        const folder = loc.pathname.replace(/[^/]*$/, "");
+        const toBook = folder.length > 1 ? [...doc.querySelectorAll("a[href]")].filter(a => { try { return new URL(a.getAttribute("href"), loc.href).pathname.replace(/index\.\w+$/, "") === folder; } catch { return false; } }).map(a => bare(a.textContent)).filter(ok) : [];
+        const crumb = [...toBook, ...[...doc.querySelectorAll('nav a,.breadcrumb a,.crumb a,.nav a,.path a,.bread a,#nav a,.location a,.bookname a,.book-name a,.title a,h1 a,h2 a,.reader-title a')].map(a => bare(a.textContent)).filter(ok)];
+        const raw = doc.title.split(/\s*[_|｜\-－—–·»›>]+\s*/).map(clean).filter(Boolean);
+        const fromTitle = raw.map(bare).filter(ok);
+        const linked = fromTitle.find(part => crumb.includes(part));
+        // "蟲真人 第二百節：春秋蟬！" starts with the book; otherwise the book is a later part, after the chapter's name.
+        const prefix = raw[0] && chapterWord.test(raw[0]) && ok(bare(raw[0])) ? bare(raw[0]) : "";
+        const later = raw.slice(1).map(bare).find(ok);
+        // On the book's own page its heading, and the page title, name it.
+        const heads = bookPage ? [doc.querySelector('meta[property="og:title"]')?.content, ...[...doc.querySelectorAll("h1,h2,.bookname,.book-title,.booktitle,.info h1")].map(e => e.textContent)].map(bare).filter(ok) : [];
+        // Some sites only name the book in the page description: "蠱真人,蠱真人小說閱讀,…".
+        const words = [doc.querySelector('meta[name="description"]')?.content, doc.querySelector('meta[name="keywords"]')?.content].join(",").split(/[,，、]/).map(clean).filter(Boolean);
+        const described = ok(words[0]) && words.filter(w => w.includes(words[0])).length >= 3 ? words[0] : "";
+        const named = heads[0] || linked || prefix || later || fromTitle[0] || crumb[0] || described;
+        return named || host;
     }
 
     function findPrevious(doc, current) {
@@ -842,14 +1006,16 @@
     // biquges123.com: restrict extraction to the actual novel chapter,
     // never the page wrapper or navigation/advertisement containers.
     function isBiquges123() {
-        return /(^|\.)biquges123\.com$/i.test(location.hostname);
+        return !/(^|\.)(ixdzs\.tw|zhys\.tw|novel543\.com)$/i.test(location.hostname);
     }
 
     function findBiqugesContent(doc) {
         const preferred = [
             '#chaptercontent', '#chapterContent', '#content',
             '#BookText', '#booktext', '.chapter-content',
-            '.read-content', '.content', '#txt', '.txt'
+            '.read-content', '.content', '#txt', '.txt',
+            '.txtnav', '#txtcontent', '#TextContent', '#nr1', '#nr', '#htmlContent', '#chapter_content', '.chapter_content',
+            '#acontent', '#articlecontent', '#article', '#contentbox', '.contentbox', '#ChapterBody', '#text', '.novelcontent', '.chapter-body'
         ];
         for (const selector of preferred) {
             const node = doc.querySelector(selector);
@@ -915,11 +1081,14 @@
             const clone = node.cloneNode(true);
             clone.querySelectorAll('script,style,noscript,nav,footer,header,aside,form,button,select,input,iframe,.ads,.advert,.pagination,.chapter-nav').forEach(n => n.remove());
             clone.querySelectorAll('br').forEach(n => n.replaceWith(document.createTextNode('\n')));
+            // A detached copy has no layout, so its paragraphs need their breaks written in.
+            clone.querySelectorAll('p,div,li,h1,h2,h3,h4,blockquote,section,article,tr').forEach(n => { n.before('\n'); n.after('\n'); });
             const raw = clone.innerText || clone.textContent || '';
             const heading = clean(document.querySelector('h1')?.textContent || '');
             return raw.split(/\n+/).map(clean).filter(Boolean)
                 .filter(t => !/^(上一章|下一章|章节目录|目录|热门推荐|加载中|！！！)$/.test(t))
                 .filter(t => !/^本站所有小说为转载作品/.test(t))
+                .filter(t => !junkLine(t))
                 .map(t => heading ? t.replaceAll(heading, '').trim() : t)
                 .filter(Boolean);
         }
@@ -1003,7 +1172,7 @@
         }
 
         options.sort((a, b) => b.score - a.score);
-        return options[0]?.url || null;
+        return options[0]?.url || scriptLink(doc, current, "next_page|nextpage|next_url|nexturl|next_chapter|nextchapter|nextPage|nextUrl") || null;
     }
 
     function parseChapter(doc, current) {
@@ -3933,6 +4102,7 @@
         aiStop();
 
         st.active = false;
+        restoreSiteKeys();
         st.playing = false;
         st.paused = false;
 
@@ -4012,8 +4182,8 @@
     const annotationColour=a=>Number.isInteger(a.color)&&a.color>=0&&a.color<5?a.color:0;
     function annotationAlpha(){return (cfg[{dotted:'annotationDottedOpacity',solid:'annotationSolidOpacity',highlight:'annotationHighlightOpacity'}[cfg.annotationStyle]]??35)/100;}
     function annotationInk(i){const h=annotationPalette[i];return `rgba(${parseInt(h.slice(1,3),16)},${parseInt(h.slice(3,5),16)},${parseInt(h.slice(5,7),16)},${annotationAlpha()})`;}
-    function annotations(){try{return JSON.parse(localStorage.getItem(annotationKey)||'[]')}catch{return []}}
-    function annotationSave(items){try{localStorage.setItem(annotationKey,JSON.stringify(items));navIndicators();if(st.root?.querySelector('#cnr-navigation.open'))navRender();return true}catch{setStatus(nt('Annotation storage unavailable','無法儲存批註'));return false}}
+    function annotations(){const saved=readStore(annotationKey,[]);return Array.isArray(saved)?saved:[]}
+    function annotationSave(items){try{if(!writeStore(annotationKey,items))throw 0;navIndicators();if(st.root?.querySelector('#cnr-navigation.open'))navRender();return true}catch{setStatus(nt('Annotation storage unavailable','無法儲存批註'));return false}}
     function annotationCreate(s,note){
         const section=s.range.startContainer.parentElement?.closest('.cnr-chapter');
         if(!section||!section.contains(s.range.endContainer)){setStatus(nt('Select text within one chapter','請選取同一章內的文字'));return;}
@@ -4033,8 +4203,8 @@
     function navSequence(url){try{const u=new URL(url);const m=u.pathname.match(/\/read\/\d+\/p(\d+)\.html$/i);return /ixdzs\.tw$/.test(u.hostname)&&m?Number(m[1]):null;}catch{return null;}}
     function navNumber(title){const m=title.match(/第\s*([\d零〇一二三四五六七八九十百千萬万兩两]+)\s*[章節节回]/);if(!m)return Infinity; if(/^\d+$/.test(m[1]))return +m[1];let total=0,part=0,d=0;const digits='零一二三四五六七八九';for(const c of m[1]){if('萬万'.includes(c)){total+=(part+d)*10000;part=d=0;}else if('十百千'.includes(c)){part+=(d||1)*({十:10,百:100,千:1000}[c]);d=0;}else d='兩两'.includes(c)?2:Math.max(0,digits.indexOf(c));}return total+part+d;}
     const navStorage = 'cnr-bookmarks-v1';
-    function navMarks() { try { return JSON.parse(localStorage.getItem(navStorage)||'[]'); } catch { return []; } }
-    function navSave(marks) { try { localStorage.setItem(navStorage,JSON.stringify(marks)); return true; } catch { setStatus('Bookmark storage unavailable'); return false; } }
+    function navMarks() { const saved=readStore(navStorage,[]); return Array.isArray(saved)?saved:[]; }
+    function navSave(marks) { try { if(!writeStore(navStorage,marks))throw 0; return true; } catch { setStatus('Bookmark storage unavailable'); return false; } }
     function navBookKey(url) { const u=new URL(url); return u.origin+u.pathname.replace(/\/[^/]+\/?$/, '/'); }
     function navCollect(doc, base, directory=false) {
         const origin=new URL(base).origin;
@@ -4042,7 +4212,7 @@
         for(const a of doc.querySelectorAll('a[href]')) {
             const url=urlOf(a.getAttribute('href'),base), title=clean(a.textContent);
             if(!url || new URL(url).origin!==origin) continue;
-            if(/^(?:章節目錄|章节目录|目錄|目录|返回目錄|返回目录|全部章節|全部章节|書籍詳情|书籍详情|返回書頁|返回书页)$/.test(title) && url!==base) navDirectory=url;
+            if(/^(?:章節目錄|章节目录|章節列表|章节列表|目錄|目录|目錄頁|目录页|小說目錄|小说目录|返回目錄|返回目录|返回列表|全部章節|全部章节|書籍詳情|书籍详情|書籍信息|书籍信息|返回書頁|返回书页|返回書籍|返回书籍|書頁|书页)$/.test(title) && url!==base) navDirectory=url;
             if(validChapter(url) && navBookKey(url)===navBook && Number.isFinite(navNumber(title)) && title.length<180) candidates.push({url,title,a});
         }
         if(directory){
@@ -4052,6 +4222,287 @@
             if(best&&best[1]>=3){const entries=candidates.filter(c=>best[0].contains(c.a));const nums=entries.map(c=>navSequence(c.url)??navNumber(c.title));const unique=[...new Set(nums)].sort((a,b)=>a-b);navDirectoryLoaded=unique.length>1&&unique.every((n,i)=>!i||n===unique[i-1]+1);if(navDirectoryLoaded){navCatalog=new Map(entries.map(c=>[c.url,c.title]));for(const section of st.content.querySelectorAll(".cnr-chapter"))navCatalog.set(section.dataset.url,section.querySelector("h2")?.textContent||section.dataset.url);}else if(!navDirectoryLoaded){/* retain verified loaded chapters only */}}
         }
     }
+
+    // =====================================
+    // One book on several websites
+    // =====================================
+    // Each website names the same novel and its chapters a little differently, so a book is recognised by its
+    // title (traditional and simplified treated alike), a chapter by its number, and a passage by its text with
+    // punctuation and script ignored. Records stay under the website they were made on; the reader on another
+    // site finds them through the book's list of sites.
+
+    const BOOKS_KEY = "cnr-books-v1";
+
+    function bookTitleKey(name) {
+        let text = String(name || "");
+        try { text = convertScript(text, "simplified"); } catch { }
+        return text
+            .replace(/[（(【\[][^）)】\]]*[）)】\]]/g, "")
+            .replace(/(全文|全集|全本|免费|免費|在线|在線|阅读|閱讀|小说|小說|最新章节|最新章節|完整版|无弹窗|無彈窗|txt|作品|官方)/gi, "")
+            .replace(/[^\p{L}\p{N}]/gu, "")
+            // 蠱 and 蟲 (蛊, 虫) are written for one another in the same title on different sites.
+            .replace(/[蠱蛊蟲虫]/g, "虫")
+            .toLowerCase();
+    }
+
+    // Every name key a book is known by: the ones learnt, its title, and the names its sites gave it.
+    function groupKeys(group) {
+        return new Set([...(group.keys || []), bookTitleKey(group.title), ...Object.values(group.sites || {}).map(s => bookTitleKey(s.name))].filter(Boolean));
+    }
+
+    function bookRegistry() {
+        const registry = readStore(BOOKS_KEY, null);
+        return registry && registry.groups && registry.index ? registry : { groups: {}, index: {} };
+    }
+
+    // Called once per page: remember that this website holds this book, and which book it is.
+    function registerBook(name = bookTitle(), learnt = false) {
+        try {
+            repairBooks();
+            const registry = bookRegistry();
+            const key = bookTitleKey(name);
+            const usable = key && key !== bookTitleKey(location.hostname.replace(/^www\./, "")) && !/^(首頁|首页|home|index)$/i.test(name);
+            let id = registry.index[navBook];
+            const old = registry.groups[id];
+            // Filed under a name that does not fit this page (the site's own name, "首頁", another book): take it out.
+            if (old && !old.manual) {
+                const wrong = usable ? !groupKeys(old).has(key) : Object.keys(old.sites).length > 1;
+                if (wrong) {
+                    delete old.sites[navBook];
+                    if (!Object.keys(old.sites).length) delete registry.groups[id];
+                    delete registry.index[navBook];
+                    id = null;
+                }
+            }
+            if (!id || !registry.groups[id]) {
+                id = (usable && Object.keys(registry.groups).find(g => groupKeys(registry.groups[g]).has(key))) || (usable ? key : navBook);
+                registry.groups[id] = registry.groups[id] || { title: name, keys: [], sites: {} };
+                registry.index[navBook] = id;
+            }
+            const group = registry.groups[id];
+            if (usable && !group.manual && !(group.keys || (group.keys = [])).includes(key)) group.keys.push(key);
+            group.sites[navBook] = { host: location.hostname.replace(/^www\./, ""), name: usable ? name : (group.sites[navBook]?.name || name), seen: Date.now(), ...(group.sites[navBook]?.probed ? { probed: group.sites[navBook].probed } : {}) };
+            if (!group.title || (usable && !group.manual && bookTitleKey(group.title) !== key && Object.keys(group.sites).length === 1)) group.title = usable ? name : group.title || name;
+            writeStore(BOOKS_KEY, registry);
+            return usable;
+        } catch (error) { console.warn("[Novel Reader] Could not register the book", error); return false; }
+    }
+
+    // The book's cover picture, from its own page.
+    function bookCover(doc, loc) {
+        const bad = /logo|icon|favicon|avatar|banner|nocover|no-cover|default|placeholder|blank|loading|sprite/i;
+        const pick = el => ["data-original", "data-src", "data-lazy-src", "src"].map(a => el.getAttribute(a)).find(v => v && !/^data:/i.test(v));
+        const urls = [doc.querySelector('meta[property="og:image"],meta[name="og:image"],meta[name="twitter:image"]')?.content,
+            ...[...doc.querySelectorAll('.cover img,.book-cover img,.bookcover img,.bookimg img,.book-img img,.book_img img,.pic img,.thumb img,#fmimg img,.novel-cover img,.info img,.book-info img,.detail img,img[class*="cover"],img[src*="cover"],img[data-src*="cover"],img[data-original*="cover"]')].map(pick)];
+        for (const raw of urls) {
+            if (!raw || bad.test(raw)) continue;
+            try { const url = new URL(raw, loc.href); if (/^https?:$/.test(url.protocol)) return url.href; } catch { }
+        }
+        return "";
+    }
+
+    // A chapter page that does not say which book it belongs to: the book's own page usually does.
+    async function learnBookName() {
+        try {
+            const registry = bookRegistry(), group = registry.groups[registry.index[navBook]], site = group?.sites[navBook];
+            if (!site) return;
+            const key = bookTitleKey(site.name);
+            const named = key && key !== bookTitleKey(location.hostname.replace(/^www\./, "")) && !/^(首頁|首页|home|index)$/i.test(site.name);
+            const needName = !named && !(site.probed && Date.now() - site.probed < 864e5);
+            const needCover = !group.cover && !(site.coverProbed && Date.now() - site.coverProbed < 6048e5);
+            if (!needName && !needCover) return;
+            if (needName) site.probed = Date.now();
+            if (needCover) site.coverProbed = Date.now();
+            writeStore(BOOKS_KEY, registry);
+            const folder = new URL(location.pathname.replace(/[^/]*$/, ""), location.origin).href;
+            const tries = [...new Set([location.hostname.endsWith("novel543.com") ? new URL("dir", location.href).href : "", folder, navDirectory].filter(u => u && u !== location.href))];
+            let wantName = needName, wantCover = needCover;
+            for (const url of tries) {
+                if (!wantName && !wantCover) break;
+                try {
+                    const doc = new DOMParser().parseFromString((await http(url).promise).responseText, "text/html");
+                    const loc = new URL(url);
+                    if (wantName) {
+                        const name = bookTitle(doc, loc, true);
+                        if (name && bookTitleKey(name) !== bookTitleKey(location.hostname.replace(/^www\./, "")) && registerBook(name, true)) wantName = false;
+                    }
+                    if (wantCover) {
+                        const cover = bookCover(doc, loc);
+                        if (cover) {
+                            const fresh = bookRegistry(), mine = fresh.groups[fresh.index[navBook]];
+                            if (mine) { mine.cover = cover; writeStore(BOOKS_KEY, fresh); wantCover = false; }
+                        }
+                    }
+                } catch { }
+            }
+            if (st.root) navRender();
+        } catch { }
+    }
+
+    // Two folders on one website are two books, whatever name they were once filed under.
+    function repairBooks() {
+        const registry = bookRegistry();
+        let changed = false;
+        for (const [id, group] of Object.entries(registry.groups)) {
+            const hosts = Object.values(group.sites || {}).map(s => s.host);
+            if (group.joined || Object.keys(group.sites || {}).length < 2 || new Set(hosts).size === hosts.length) continue;
+            unlinkBook(id); changed = true;
+        }
+        return changed;
+    }
+
+    // Every website key that holds this book, this one included.
+    function bookSiblings() {
+        const registry = bookRegistry(), id = registry.index[navBook];
+        return new Set([navBook, ...Object.keys(registry.groups[id]?.sites || {})]);
+    }
+
+    function siteHost(book) {
+        const registry = bookRegistry();
+        return registry.groups[registry.index[book]]?.sites[book]?.host || (() => { try { return new URL(book).hostname.replace(/^www\./, ""); } catch { return ""; } })();
+    }
+
+    // The same book, entered by hand: move every site of one book into the other.
+    function linkBooks(fromId, toId) {
+        const registry = bookRegistry();
+        const from = registry.groups[fromId], to = registry.groups[toId];
+        if (!from || !to || fromId === toId) return;
+        Object.assign(to.sites, from.sites);
+        to.manual = true;
+        to.joined = true;
+        to.cover = to.cover || from.cover;
+        to.keys = [...new Set([...(to.keys || []), ...(from.keys || [])])];
+        for (const book of Object.keys(from.sites)) registry.index[book] = toId;
+        delete registry.groups[fromId];
+        writeStore(BOOKS_KEY, registry);
+    }
+
+    // Name a book by hand. A name already used by another book joins the two.
+    function renameBook(id, name) {
+        name = clean(name);
+        const key = bookTitleKey(name);
+        if (!name || !key) return;
+        const registry = bookRegistry();
+        // Books read before they were registered (an imported library) get their entry now.
+        for (const entry of readChapterHistory()) {
+            if (registry.index[entry.book] && registry.groups[registry.index[entry.book]]) continue;
+            const own = entry.book, nameKey = bookTitleKey(entry.name);
+            registry.groups[own] = registry.groups[own] || { title: entry.name, keys: nameKey ? [nameKey] : [], sites: {} };
+            registry.groups[own].sites[own] = { host: siteHost(own), name: entry.name, seen: entry.time };
+            registry.index[own] = own;
+        }
+        const group = registry.groups[id];
+        if (!group) return;
+        const other = Object.keys(registry.groups).find(g => g !== id && groupKeys(registry.groups[g]).has(key));
+        group.title = name;
+        group.keys = [key];
+        group.manual = true;
+        writeStore(BOOKS_KEY, registry);
+        if (other) { linkBooks(id, other); const merged = bookRegistry(); if (merged.groups[other]) { merged.groups[other].title = name; writeStore(BOOKS_KEY, merged); } }
+    }
+
+    // Split a book back into one book per website.
+    function unlinkBook(id) {
+        const registry = bookRegistry(), group = registry.groups[id];
+        if (!group) return;
+        delete registry.groups[id];
+        for (const [book, site] of Object.entries(group.sites)) {
+            const own = book;
+            const own_key = bookTitleKey(site.name);
+            registry.groups[own] = { title: site.name || group.title, keys: own_key && own_key !== bookTitleKey(siteHost(book)) ? [own_key] : [], sites: { [book]: site } };
+            registry.index[book] = own;
+        }
+        writeStore(BOOKS_KEY, registry);
+    }
+
+    // ---------- Finding a passage again on another site ----------
+
+    // The letters and digits of a text, in simplified script, and where each came from.
+    function looseText(text) {
+        let source = String(text || "");
+        const convert = converterFor("simplified");
+        if (convert) { try { const converted = convert(source); if (converted.length === source.length) source = converted; } catch { } }
+        let out = "";
+        const at = [];
+        for (let i = 0; i < source.length; i++) if (/[\p{L}\p{N}]/u.test(source[i])) { out += source[i]; at.push(i); }
+        return { text: out, at };
+    }
+
+    const looseMemo = new WeakMap();
+    function looseFind(section, quote) {
+        const q = looseText(quote).text;
+        if (q.length < 4) return null;
+        const full = section.textContent;
+        let cached = looseMemo.get(section);
+        if (!cached || cached.length !== full.length) looseMemo.set(section, cached = Object.assign(looseText(full), { length: full.length }));
+        const i = cached.text.indexOf(q);
+        return i < 0 ? null : { start: cached.at[i], end: cached.at[i + q.length - 1] + 1 };
+    }
+
+    function looseSentence(items, quote) {
+        const q = looseText(quote).text;
+        if (q.length < 4) return null;
+        const texts = items.map(n => looseText(n.textContent).text);
+        let at = texts.indexOf(q);
+        if (at < 0) at = texts.findIndex(t => t.length >= 6 && (t.includes(q) || (q.length >= 8 && q.includes(t))));
+        return at < 0 ? null : items[at];
+    }
+
+    // A record made on another site, for the chapter shown in this section.
+    function recordBelongsHere(record, section, family) {
+        if (record.url === section.dataset.url) return true;
+        if (record.book === navBook || !family.has(record.book)) return false;
+        const number = navNumber(section.querySelector("h2")?.textContent || "");
+        return Number.isFinite(number) && navNumber(record.title || "") === number;
+    }
+
+    // The address of the chapter in this site's list that a record from another site points at.
+    function localChapterUrl(record) {
+        if (record.book === navBook || navCatalog.has(record.url)) return record.url;
+        const number = navNumber(record.title || "");
+        if (!Number.isFinite(number)) return null;
+        for (const [url, title] of navCatalog) if (navNumber(title) === number) return url;
+        return null;
+    }
+
+    function openRecord(record, mark) {
+        const url = localChapterUrl(record);
+        if (!url) return setStatus(nt("That chapter is not in this site's list yet. Open Contents first.", "此網站的目錄中還沒有該章，請先開啟目錄。"));
+        navJump(url, mark);
+    }
+
+    // Chapter numbers also come as "12. Title", "Chapter 12" or "一百二十章" on some websites.
+    const navNumberBase = navNumber;
+    navNumber = title => {
+        const text = String(title || "");
+        const number = navNumberBase(text);
+        if (Number.isFinite(number)) return number;
+        let m = text.match(/^\s*(?:chapter|chap\.?|ch\.?|第)?\s*(\d{1,6})\s*(?:[章節节回话話]|[\s.、．:：_\-—)）]|$)/i);
+        if (m) return Number(m[1]);
+        m = text.match(/^\s*([零〇一二三四五六七八九十百千萬万兩两]+)\s*[章節节回]/);
+        return m ? navNumberBase(`第${m[1]}章`) : Infinity;
+    };
+
+    // Many sites cut a long chapter into pages: "第二百零一節：標題 (1/2)", "(2/2)". They are one chapter.
+    function chapterPart(title) {
+        const text = String(title || "");
+        const m = text.match(/\s*[（(]\s*(\d{1,2})\s*[/／]\s*(\d{1,2})\s*[)）]\s*$/);
+        return m ? { base: text.slice(0, m.index).trim(), part: +m[1], total: +m[2] } : { base: text.trim(), part: 1, total: 1 };
+    }
+
+    // The catalog with a chapter's pages folded into one row.
+    function foldedCatalog(rows) {
+        const out = [], at = new Map();
+        for (const row of rows) {
+            const { base, part, total } = chapterPart(row.title);
+            const key = total > 1 ? base : row.url;
+            if (total > 1 && at.has(key)) { const hit = out[at.get(key)]; hit.urls.push(row.url); hit.total = Math.max(hit.total, total); continue; }
+            at.set(key, out.length);
+            out.push({ url: row.url, title: total > 1 ? base : row.title, urls: [row.url], total });
+        }
+        return out;
+    }
+
     // =====================================
     // v3 library drawer: contents, bookmarks, notes, search, history
     // =====================================
@@ -4258,31 +4709,173 @@
 
     // ---------- History ----------
 
-    function renderRecent(list, meta, query) {
+    // History is grouped by book, because one book can be read on several websites; a switch shows it by day instead.
+    let navHistory = { view: "book", open: null, renaming: null, merging: null, shown: 30 };
+
+    function renderRecent(list, meta, query, tools) {
         const today = readingMinutes(1), week = readingMinutes(7);
         meta.textContent = nt(`${today} min today, ${week} min in the last 7 days`, `今日 ${today} 分鐘，近 7 天 ${week} 分鐘`);
-        const entries = Object.entries(readProgress()).map(([book, v]) => ({ ...v, book }))
-            .filter(v => `${v.name} ${v.title}`.toLowerCase().includes(query))
-            .sort((a, b) => b.time - a.time);
-        for (const entry of entries) {
-            const row = navRow(list, "cnr-saved-row");
+        if (tools) {
+            textButton(tools, nt("By book", "按書籍"), () => { navHistory.view = "book"; navRender(); }, navHistory.view === "book" ? "chip selected" : "chip");
+            textButton(tools, nt("By day", "按日期"), () => { navHistory.view = "day"; navRender(); }, navHistory.view === "day" ? "chip selected" : "chip");
+        }
+        repairBooks();
+        const registry = bookRegistry();
+        const groupOf = book => registry.index[book] || book;
+        // The pages of one chapter are one entry: the page read last, and how far through the whole chapter.
+        const folded = new Map();
+        for (const v of readChapterHistory().filter(v => `${v.name} ${v.title}`.toLowerCase().includes(query))) {
+            const { base, part, total } = chapterPart(v.title);
+            const key = v.book + "|" + (total > 1 ? base : v.url);
+            const whole = Math.round(((part - 1) + (v.percent || 0) / 100) / total * 100);
+            const hit = folded.get(key);
+            if (!hit) folded.set(key, { ...v, title: total > 1 ? base : v.title, part, total, percent: whole, pages: [v] });
+            else { hit.pages.push(v); if (v.time > hit.time) Object.assign(hit, { url: v.url, line: v.line, quote: v.quote, time: v.time, part, percent: whole }); }
+        }
+        const all = [...folded.values()].sort((a, b) => b.time - a.time);
+        const hosts = new Set(all.map(v => siteHost(v.book)));
+        const timeText = (time, withDate) => new Date(time).toLocaleString(cfg.uiLanguage === "zh" ? "zh-TW" : undefined, withDate ? { dateStyle: "medium", timeStyle: "short" } : { timeStyle: "short" });
+
+        const chapterRow = (entry, extra = "", parent = list) => {
+            const row = navRow(parent, "cnr-saved-row");
             const b = button(row, "", () => openSavedChapter(entry));
             b.className = "cnr-nav-entry cx-history";
-            const name = el("strong", entry.name || entry.title);
-            const detail = el("span", entry.title);
+            const title = el("strong", entry.title || entry.name);
+            const source = [entry.name && !String(entry.title).includes(entry.name) ? entry.name : "", hosts.size > 1 ? siteHost(entry.book) : ""].filter(Boolean).join(" · ");
             const bar = el("i");
             bar.style.setProperty("--fill", (entry.percent || 0) + "%");
             bar.title = (entry.percent || 0) + "%";
-            b.append(name, detail, bar, el("small", new Date(entry.time).toLocaleString(cfg.uiLanguage === "zh" ? "zh-TW" : undefined, { dateStyle: "medium", timeStyle: "short" })));
-            const del = iconButton(row, "trash", nt("Forget this book", "移除紀錄"), () => {
-                const all = readProgress();
-                delete all[entry.book];
-                writeStore(PROGRESS_KEY, all);
+            const where = entry.total > 1 ? nt(` · part ${entry.part} of ${entry.total}`, ` · 第 ${entry.part}/${entry.total} 頁`) : "";
+            b.append(title, ...(source ? [el("span", source)] : []), bar, el("small", extra + timeText(entry.time, !extra) + where + " · " + (entry.percent || 0) + "%"));
+            const del = iconButton(row, "trash", nt("Remove from history", "從紀錄移除"), () => {
+                const log = readStore(CHAPTERS_KEY, {});
+                const progress = readProgress();
+                for (const page of entry.pages) {
+                    delete log[page.book + "|" + page.url];
+                    if (progress[page.book]?.url === page.url) delete progress[page.book];
+                }
+                writeStore(CHAPTERS_KEY, log);
+                writeStore(PROGRESS_KEY, progress);
                 navRender();
             }, "mini");
             del.classList.add("cnr-nav-delete");
+        };
+
+        if (navHistory.view === "day") {
+            const dayLabel = time => {
+                const date = new Date(time), midnight = d => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+                const ago = Math.round((midnight(new Date()) - midnight(date)) / 864e5);
+                return ago === 0 ? nt("Today", "今天") : ago === 1 ? nt("Yesterday", "昨天") : date.toLocaleDateString(cfg.uiLanguage === "zh" ? "zh-TW" : undefined, { dateStyle: "medium" });
+            };
+            let lastDay = "";
+            for (const entry of all) {
+                const day = dayLabel(entry.time);
+                if (day !== lastDay) { lastDay = day; const heading = el("div", day); heading.className = "cnr-nav-day"; list.append(heading); }
+                chapterRow(entry, " ");
+            }
+        } else {
+            const groups = new Map();
+            for (const entry of all) {
+                const id = groupOf(entry.book);
+                if (!groups.has(id)) groups.set(id, { id, entries: [] });
+                groups.get(id).entries.push(entry);
+            }
+            if (groups.size) list.append(Object.assign(el("p", nt("One card per book. Tap a book to see its chapters, continue, rename or merge it. Books with the same name are combined.", "每本書一張卡片。點書可查看章節、繼續閱讀、重新命名或合併。名稱相同的書會合併。")), { className: "cx-history-hint" }));
+            for (const group of groups.values()) {
+                const latest = group.entries[0];
+                const info = registry.groups[group.id];
+                const sites = [...new Set([...Object.values(info?.sites || {}).map(s => s.host), ...group.entries.map(e => siteHost(e.book))])];
+                const open = navHistory.open === group.id;
+                const card = el("section");
+                card.className = "cx-book-card" + (open ? " open" : "");
+                list.append(card);
+                const head = button(card, "", () => { navHistory.open = open ? null : group.id; navHistory.renaming = null; navHistory.merging = null; navHistory.shown = 30; navRender(); });
+                head.className = "cx-book-head";
+                head.setAttribute("aria-expanded", String(open));
+                const bar = el("i");
+                bar.style.setProperty("--fill", (latest.percent || 0) + "%");
+                const chevron = el("span");
+                chevron.className = "cx-book-chevron";
+                const name = info?.title || latest.name || latest.title;
+                const cover = el("div");
+                cover.className = "cx-cover";
+                const tile = () => {
+                    cover.replaceChildren(el("b", Array.from(bookTitleKey(name) ? name.replace(/[^\p{L}\p{N}]/gu, "") : name)[0] || "書"));
+                    let hue = 0;
+                    for (const ch of name) hue = (hue * 31 + ch.charCodeAt(0)) % 360;
+                    cover.style.setProperty("--tile", `hsl(${hue} 38% 34%)`);
+                    cover.classList.add("blank");
+                };
+                if (info?.cover) {
+                    const img = document.createElement("img");
+                    img.alt = "";
+                    img.loading = "lazy";
+                    img.referrerPolicy = "no-referrer";
+                    img.addEventListener("error", tile);
+                    img.addEventListener("load", () => { if (img.naturalWidth < 20) tile(); });
+                    img.src = info.cover;
+                    cover.append(img);
+                } else tile();
+                const words = el("div");
+                words.className = "cx-book-words";
+                words.append(Object.assign(el("strong", name), { className: "cx-book-title" }), el("span", nt("Last read: ", "上次讀到：") + latest.title), bar,
+                    el("small", `${timeText(latest.time, true)} · ${sites.join(" · ")} · ${nt(plural(group.entries.length, "chapter"), group.entries.length + " 章")}`));
+                head.append(cover, words, chevron);
+                if (!open) continue;
+
+                const body = el("div");
+                body.className = "cx-book-body";
+                card.append(body);
+                if (navHistory.renaming === group.id) {
+                    const form = el("div");
+                    form.className = "cx-chips cx-rename";
+                    const input = document.createElement("input");
+                    input.type = "text";
+                    input.value = info?.title || latest.name || "";
+                    input.setAttribute("aria-label", nt("Book name", "書名"));
+                    const save = () => { renameBook(group.id, input.value); navHistory = { view: "book", open: null, renaming: null, merging: null, shown: 30 }; navRender(); };
+                    input.addEventListener("keydown", e => { if (e.key === "Enter") save(); if (e.key === "Escape") { navHistory.renaming = null; navRender(); } });
+                    form.append(input);
+                    textButton(form, nt("Save", "儲存"), save, "primary");
+                    textButton(form, nt("Cancel", "取消"), () => { navHistory.renaming = null; navRender(); });
+                    body.append(form, Object.assign(el("p", nt("Type the same name as another book to combine them.", "輸入與另一本書相同的名稱即可合併。")), { className: "cx-history-hint" }));
+                    setTimeout(() => input.focus(), 0);
+                    continue;
+                }
+                if (navHistory.merging === group.id) {
+                    const others = [...groups.values()].filter(g => g.id !== group.id);
+                    body.append(Object.assign(el("p", others.length ? nt("Choose the book this is the same as. Their bookmarks, notes and history are then shared.", "選擇相同的書，書籤、批註與紀錄便會共用。") : nt("There is no other book to combine with.", "沒有其他可合併的書。")), { className: "cx-history-hint" }));
+                    for (const other of others) {
+                        const pick = button(body, "", () => { linkBooks(group.id, other.id); navHistory = { view: "book", open: other.id, renaming: null, merging: null, shown: 30 }; navRender(); });
+                        pick.className = "cx-book-pick";
+                        const otherSites = [...new Set(other.entries.map(e => siteHost(e.book)))].join(" · ");
+                        pick.append(el("strong", registry.groups[other.id]?.title || other.entries[0].name), el("small", `${otherSites} · ${other.entries[0].title}`));
+                    }
+                    textButton(body, nt("Cancel", "取消"), () => { navHistory.merging = null; navRender(); });
+                    continue;
+                }
+                const actions = el("div");
+                actions.className = "cx-chips";
+                body.append(actions);
+                textButton(actions, nt("Continue reading", "繼續閱讀"), () => openSavedChapter(latest), "primary");
+                textButton(actions, nt("Rename", "重新命名"), () => { navHistory.renaming = group.id; navRender(); }, "chip");
+                textButton(actions, nt("Merge with…", "合併…"), () => { navHistory.merging = group.id; navRender(); }, "chip");
+                if (Object.keys(info?.sites || {}).length > 1) textButton(actions, nt("Split by website", "按網站分開"), () => { unlinkBook(group.id); navHistory.open = null; navRender(); }, "chip");
+                textButton(actions, nt("Clear from history", "從紀錄清除"), () => {
+                    const log = readStore(CHAPTERS_KEY, {});
+                    for (const entry of group.entries) for (const page of entry.pages) delete log[page.book + "|" + page.url];
+                    writeStore(CHAPTERS_KEY, log);
+                    navHistory.open = null;
+                    navRender();
+                }, "chip");
+                const chapters = el("div");
+                chapters.className = "cx-book-chapters";
+                body.append(chapters);
+                for (const entry of group.entries.slice(0, navHistory.shown)) chapterRow(entry, "", chapters);
+                if (group.entries.length > navHistory.shown) textButton(chapters, nt("Show more", "顯示更多"), () => { navHistory.shown += 60; navRender(); }, "chip");
+            }
         }
-        if (!entries.length) emptyState(list, nt("Books you read appear here, so you can continue where you stopped.", "讀過的書會列在這裡，方便接續閱讀。"));
+        if (!all.length) emptyState(list, nt("Chapters you read appear here, so you can go back to them.", "讀過的章節會列在這裡，方便回頭閱讀。"));
     }
 
     // ---------- Rendering ----------
@@ -4314,10 +4907,11 @@
         list.replaceChildren();
 
         if (navTab === "search") return renderSearch(list, meta, raw);
-        if (navTab === "recent") return renderRecent(list, meta, query);
+        if (navTab === "recent") return renderRecent(list, meta, query, tools);
 
         if (navTab === "annotations") {
-            const mine = annotations().filter(m => m.book === navBook);
+            const family = bookSiblings();
+            const mine = annotations().filter(m => family.has(m.book));
             textButton(tools, nt("Export Markdown", "匯出 Markdown"), () => exportNotesMarkdown(mine), "chip").disabled = !mine.length;
             textButton(tools, nt("Export backup", "匯出備份"), () => downloadFile("reader-annotations.json", JSON.stringify(annotations(), null, 2)), "chip");
             textButton(tools, nt("Import", "匯入"), () => pickFile(text => {
@@ -4333,8 +4927,8 @@
             for (const m of shown) {
                 const row = navRow(list, "cnr-saved-row cx-note-row");
                 row.style.setProperty("--swatch", annotationPalette[annotationColour(m)]);
-                row.append(el("small", m.title));
-                button(row, m.quote, () => navJump(m.url, { ...m, quote: m.anchorQuote })).className = "cnr-nav-quote";
+                row.append(el("small", m.book === navBook ? m.title : `${m.title} · ${siteHost(m.book)}`));
+                button(row, m.quote, () => openRecord(m, { ...m, quote: m.anchorQuote || m.quote })).className = "cnr-nav-quote";
                 if (m.note) row.append(el("p", m.note));
                 const actions = el("div");
                 actions.className = "cnr-annotation-actions";
@@ -4348,14 +4942,15 @@
         }
 
         const current = getVisibleChapterUrl();
-        const marks = navMarks().filter(m => m.book === navBook || navCatalog.has(m.url));
+        const family = bookSiblings();
+        const marks = navMarks().filter(m => family.has(m.book) || navCatalog.has(m.url));
         if (navTab === "marks") {
             meta.textContent = nt(plural(marks.length, "bookmark"), `${marks.length} 個書籤`);
             const shown = marks.filter(m => `${m.title} ${m.quote || ""}`.toLowerCase().includes(query)).sort((a, b) => b.created - a.created);
             for (const m of shown) {
                 const row = navRow(list, "cnr-saved-row");
-                button(row, m.title, () => navJump(m.url, m)).className = "cnr-nav-entry";
-                button(row, m.quote, () => navJump(m.url, m)).className = "cnr-nav-quote";
+                button(row, m.book === navBook ? m.title : `${m.title} · ${siteHost(m.book)}`, () => openRecord(m, m)).className = "cnr-nav-entry";
+                button(row, m.quote, () => openRecord(m, m)).className = "cnr-nav-quote";
                 const del = iconButton(row, "trash", nt("Remove bookmark", "移除書籤"), () => navMarkRemove(m), "mini");
                 del.classList.add("cnr-nav-delete");
             }
@@ -4364,33 +4959,36 @@
             return;
         }
 
-        const rows = sortedCatalog();
+        const rows = foldedCatalog(sortedCatalog());
         if (navReversed) rows.reverse();
         meta.textContent = `${nt(plural(rows.length, "chapter"), rows.length + " 章")}, ${navDirectoryLoaded ? nt("full directory", "完整目錄") : nt("partial list", "不完整目錄")}, ${st.count} ${nt("loaded", "已載入")}`;
         textButton(tools, navReversed ? nt("Newest first", "最新在前") : nt("Oldest first", "最舊在前"), () => { navReversed = !navReversed; navRender(); }, "chip");
         textButton(tools, nt("Show current", "目前章節"), () => { input.value = ""; navRender(); navShowCurrent(); }, "chip");
         const visited = new Set(readProgress()[navBook]?.visited || []);
+        const anyIn = (set, m) => m.urls.some(u => set.has(u));
         const loaded = new Set([...st.content.querySelectorAll(".cnr-chapter")].map(s => s.dataset.url));
         const filtered = rows.filter(m => m.title.toLowerCase().includes(query));
         // Start the first batch far enough in that the current chapter is rendered.
-        const at = filtered.findIndex(m => m.url === current);
+        const at = filtered.findIndex(m => m.urls.includes(current));
         let offset = 0;
         const batch = size => {
             for (const m of filtered.slice(offset, offset + size)) {
                 const row = navRow(list);
-                if (m.url === current) row.classList.add("current");
-                if (visited.has(m.url)) row.classList.add("visited");
+                const here = m.urls.includes(current);
+                if (here) row.classList.add("current");
+                if (anyIn(visited, m)) row.classList.add("visited");
                 const b = button(row, "", () => navJump(m.url));
                 b.className = "cnr-nav-entry";
-                if (m.url === current) b.setAttribute("aria-current", "true");
+                if (here) b.setAttribute("aria-current", "true");
                 b.append(el("span", m.title));
-                if (marks.some(x => x.url === m.url)) {
+                if (m.total > 1) { const pages = el("small", nt(`${m.total} parts`, `${m.total} 頁`)); pages.className = "cx-parts"; b.append(pages); }
+                if (marks.some(x => m.urls.includes(x.url))) {
                     const flag = el("span");
                     navIcon(flag, "bookmark");
                     flag.className = "cnr-chapter-mark";
                     b.append(flag);
                 }
-                if (loaded.has(m.url)) {
+                if (anyIn(loaded, m)) {
                     const dot = el("span");
                     dot.className = "cx-loaded";
                     dot.title = nt("Loaded", "已載入");
@@ -4507,6 +5105,8 @@
         navPending = false;
         navQueries = {};
         navCollect(document, location.href, contentsPage);
+        registerBook();
+        learnBookName();
         installLibrary(root);
     }
 
@@ -4546,10 +5146,10 @@
         if (!st.content) return;
         annotationRanges();
         st.content.querySelectorAll(".cnr-bookmarked").forEach(n => n.classList.remove("cnr-bookmarked"));
-        const marks = navMarks();
+        const marks = navMarks(), family = bookSiblings();
         for (const section of st.content.querySelectorAll(".cnr-chapter")) {
             const items = [...section.querySelectorAll(".cnr-sentence")];
-            for (const m of marks.filter(m => m.url === section.dataset.url)) {
+            for (const m of marks.filter(m => recordBelongsHere(m, section, family))) {
                 findSentence(items, m.line, m.quote)?.classList.add("cnr-bookmarked");
             }
         }
@@ -4604,13 +5204,17 @@
         ui.noteElements = new Set();
         const supported = window.CSS?.highlights && window.Highlight;
         const groups = annotationPalette.map(() => []);
-        const saved = annotations();
+        const saved = annotations(), family = bookSiblings();
         for (const section of st.content.querySelectorAll(".cnr-chapter")) {
             const text = section.textContent;
-            for (const a of saved.filter(a => a.url === section.dataset.url)) {
+            for (const a of saved.filter(a => recordBelongsHere(a, section, family))) {
                 // The quote may be stored in the other script than the one on screen.
-                let start = -1, quote = a.quote;
-                for (const variant of quoteVariants(a.quote)) {
+                let start = -1, quote = a.quote, stop = -1;
+                if (a.url !== section.dataset.url) {
+                    // Made on another website: the same passage, found by its words.
+                    const hit = looseFind(section, a.quote);
+                    if (hit) { start = hit.start; stop = hit.end; quote = text.slice(start, stop); }
+                } else for (const variant of quoteVariants(a.quote)) {
                     if (text.slice(a.start, a.start + variant.length) === variant) start = a.start;
                     else {
                         const first = text.indexOf(variant);
@@ -4621,6 +5225,7 @@
                     break;
                 }
                 if (start < 0) continue;
+                if (stop < 0) stop = start + quote.length;
                 const walker = document.createTreeWalker(section, NodeFilter.SHOW_TEXT);
                 let n, pos = 0, found = false;
                 const range = document.createRange();
@@ -4632,8 +5237,8 @@
                         const element = n.parentElement.closest(".cnr-sentence");
                         if (element) ui.noteElements.add(element);
                     }
-                    if (found && start + quote.length <= end) {
-                        range.setEnd(n, start + quote.length - pos);
+                    if (found && stop <= end) {
+                        range.setEnd(n, stop - pos);
                         groups[annotationColour(a)].push(range);
                         break;
                     }
@@ -5775,6 +6380,7 @@
 
     const PROGRESS_KEY = "cnr-progress-v1";
     const STATS_KEY = "cnr-stats-v1";
+    const CHAPTERS_KEY = "cnr-chapters-v1"; // every chapter opened: { "book|url": { book, url, line, quote, title, name, percent, time } }
 
     // ---------- Reading position and history ----------
 
@@ -5803,6 +6409,20 @@
         };
         const recent = Object.entries(all).sort((a, b) => b[1].time - a[1].time).slice(0, 40);
         writeStore(PROGRESS_KEY, Object.fromEntries(recent));
+        const log = readStore(CHAPTERS_KEY, {});
+        log[navBook + "|" + url] = { book: navBook, ...all[navBook] };
+        delete log[navBook + "|" + url].visited;
+        writeStore(CHAPTERS_KEY, Object.fromEntries(Object.entries(log).sort((a, b) => b[1].time - a[1].time).slice(0, 600)));
+    }
+
+    // Every chapter read, newest first. Books read before chapters were logged still show their last chapter.
+    function readChapterHistory() {
+        const log = readStore(CHAPTERS_KEY, {});
+        for (const [book, entry] of Object.entries(readProgress())) {
+            const key = book + "|" + entry.url;
+            if (!log[key]) log[key] = { book, ...entry, visited: undefined };
+        }
+        return Object.values(log).filter(entry => entry && entry.url && entry.time).sort((a, b) => b.time - a.time);
     }
 
     function restoreProgress() {
@@ -5826,12 +6446,16 @@
         refreshView();
     }
 
+    // Opens a chapter from history: here if this site has it, otherwise on the site it was read on.
     function openSavedChapter(entry) {
-        if (entry.book === navBook) navJump(entry.url, { line: entry.line, quote: entry.quote });
-        else {
-            saveProgress();
-            location.assign(entry.url);
+        const mark = { line: entry.line, quote: entry.quote };
+        if (entry.book === navBook) return navJump(entry.url, mark);
+        if (bookSiblings().has(entry.book)) {
+            const url = localChapterUrl(entry);
+            if (url) return navJump(url, { ...mark, title: entry.title });
         }
+        saveProgress();
+        location.assign(entry.url);
     }
 
     // ---------- Reading time ----------
@@ -6387,7 +7011,7 @@
         saveProgress();
         downloadFile(`cnr-backup-${dayKey()}.json`, JSON.stringify({
             version: 2, settings: cfg, bookmarks: navMarks(), annotations: annotations(),
-            progress: readProgress(), stats: readStore(STATS_KEY, {})
+            progress: readProgress(), chapters: readStore(CHAPTERS_KEY, {}), stats: readStore(STATS_KEY, {})
         }, null, 2));
     }
 
@@ -6407,9 +7031,14 @@
                 writeStore(annotationKey, mergeById(annotations(), data.annotations.filter(validAnnotation)));
                 const progress = readProgress();
                 for (const [book, entry] of Object.entries(data.progress || {})) {
-                    if (entry && typeof entry.url === "string" && validChapter(entry.url) && !(progress[book]?.time > entry.time)) progress[book] = entry;
+                    if (entry && typeof entry.url === "string" && looksLikeChapter(entry.url) && !(progress[book]?.time > entry.time)) progress[book] = entry;
                 }
                 writeStore(PROGRESS_KEY, progress);
+                const chapters = readStore(CHAPTERS_KEY, {});
+                for (const [key, entry] of Object.entries(data.chapters || {})) {
+                    if (entry && typeof entry.url === "string" && looksLikeChapter(entry.url) && !(chapters[key]?.time > entry.time)) chapters[key] = entry;
+                }
+                writeStore(CHAPTERS_KEY, chapters);
                 const stats = readStore(STATS_KEY, {});
                 for (const [day, seconds] of Object.entries(data.stats || {})) {
                     if (Number.isFinite(seconds)) stats[day] = Math.max(stats[day] || 0, seconds);
@@ -7701,12 +8330,53 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
 #cnr-root[data-selection-toolbar="labels"] .cnr-selection-actions.cnr-selection-actions > button { width: auto; min-width: 0 !important; padding: 0 10px !important; gap: 6px !important; font-size: 13px !important; line-height: 1.4 !important; }
 #cnr-root[data-selection-toolbar="labels"] .cnr-selection-actions[data-tip]::after { display: none; }
 
+/* History is grouped by day. */
+#cnr-root .cnr-nav-day { position: sticky; top: 0; z-index: 1; padding: 12px 10px 6px; font-size: 12.5px; font-weight: 650; color: var(--cx-ink-2); background: var(--cx-panel-dense, transparent); }
+
+/* History by book: the open book's chapters sit under its card. */
+#cnr-root .cx-chip.selected { background: var(--cx-accent-soft, #ffffff22); color: var(--cx-ink); box-shadow: inset 0 0 0 1px var(--cx-accent); }
+#cnr-root .cnr-saved-row.cx-book.open { border-bottom-color: transparent; padding-bottom: 4px; }
+#cnr-root .cx-book + .cx-chips { padding: 4px 10px 8px; }
+
+#cnr-root .cx-history-hint { margin: 2px 10px 8px; font-size: 12.5px; line-height: 1.5; color: var(--cx-ink-2); }
+#cnr-root .cx-rename { display: flex; gap: 8px; padding: 4px 10px 6px; align-items: center; flex-wrap: wrap; }
+#cnr-root .cx-rename input { flex: 1 1 100%; min-width: 0; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--cx-line); background: transparent; color: inherit; font: inherit; }
+#cnr-root .cx-parts { margin-left: auto; padding-left: 8px; flex: none; font-size: 11.5px; color: var(--cx-ink-2); }
+#cnr-root .cnr-saved-row.cx-book { position: relative; }
+#cnr-root .cnr-saved-row.cx-book > .cnr-nav-delete { right: 10px; top: 12px; }
+
+/* A book is a card; its chapters are plain rows inside it. */
+#cnr-root .cx-book-card { margin: 0 10px 12px; border: 1px solid var(--cx-line); border-radius: 16px; background: var(--cx-surface); overflow: hidden; }
+#cnr-root .cx-book-card.open { border-color: color-mix(in srgb, var(--cx-accent) 60%, var(--cx-line)); }
+#cnr-root .cx-book-head { display: flex; flex-direction: row; align-items: flex-start; gap: 14px; width: 100%; padding: 14px 44px 14px 16px; position: relative; text-align: left; background: none; border: 0; color: inherit; font: inherit; cursor: pointer; }
+#cnr-root .cx-book-head .cx-book-title { font-size: 18px; font-weight: 750; letter-spacing: .01em; }
+#cnr-root .cx-book-head span { color: var(--cx-ink-2); font-size: 13.5px; }
+#cnr-root .cx-book-head i { display: block; height: 4px; border-radius: 4px; background: linear-gradient(to right, var(--cx-accent) var(--fill), var(--cx-line) var(--fill)); }
+#cnr-root .cx-book-head small { color: var(--cx-ink-2); font: 11.5px var(--cx-ui-font); }
+#cnr-root .cx-book-chevron { position: absolute; right: 16px; top: 22px; width: 9px; height: 9px; border: solid var(--cx-ink-2); border-width: 0 2px 2px 0; transform: rotate(45deg); transition: transform .15s; }
+#cnr-root .cx-book-card.open .cx-book-chevron { transform: rotate(-135deg); top: 26px; }
+#cnr-root .cx-book-body { padding: 0 12px 12px; border-top: 1px solid var(--cx-line); }
+#cnr-root .cx-book-body > .cx-chips { padding: 10px 0 8px; }
+#cnr-root .cx-book-body .cx-rename { padding: 10px 0 4px; }
+#cnr-root .cx-book-body .cx-history-hint { margin: 2px 0 8px; }
+#cnr-root .cx-book-chapters { margin-top: 4px; padding-left: 10px; border-left: 3px solid var(--cx-line); }
+#cnr-root .cx-book-chapters .cnr-saved-row { padding: 6px 0 8px; }
+#cnr-root .cx-book-chapters .cx-history strong { font-size: 14px; font-weight: 600; }
+#cnr-root .cx-book-pick { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 10px 12px; margin: 6px 0; text-align: left; border: 1px solid var(--cx-line); border-radius: 12px; background: var(--cx-surface); color: inherit; font: inherit; cursor: pointer; }
+#cnr-root .cx-book-pick small { color: var(--cx-ink-2); font-size: 12px; }
+#cnr-root .cx-book-words { display: flex; flex-direction: column; gap: 5px; min-width: 0; flex: 1; }
+#cnr-root .cx-cover { flex: none; width: 58px; height: 80px; border-radius: 6px; overflow: hidden; background: var(--cx-line); box-shadow: 0 2px 8px rgba(0, 0, 0, .35); }
+#cnr-root .cx-cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
+#cnr-root .cx-cover.blank { display: grid; place-items: center; background: var(--tile, var(--cx-line)); }
+#cnr-root .cx-cover.blank b { font-size: 26px; font-weight: 700; color: rgba(255, 255, 255, .92); }
+
 `;
 
     function openReader() {
         if (st.active) return;
 
         st.active = true;
+        silenceSiteKeys();
 
         st.originals = {
             htmlBackground: document.documentElement.style.background,
@@ -8120,8 +8790,34 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         else if (event.detail === 'next') nextSentence();
     });
 
+    // The website's own keyboard shortcuts (many novel sites turn the arrow keys into "next chapter") must not run
+    // while the reader owns a key: its key-up and key-press are swallowed, and its page-level handlers are set aside.
+    const ownedKeys = new Set();
+    for (const type of ['keyup', 'keypress']) {
+        window.addEventListener(type, event => {
+            if (!st.active || !ownedKeys.has(event.code)) return;
+            event.stopImmediatePropagation();
+            if (type === 'keyup') ownedKeys.delete(event.code);
+        }, true);
+    }
+    const siteKeyHandlers = [];
+    function silenceSiteKeys() {
+        if (siteKeyHandlers.length) return;
+        for (const target of [window, document, document.documentElement, document.body]) {
+            for (const name of ['onkeydown', 'onkeyup', 'onkeypress']) {
+                try { if (typeof target[name] === 'function') { siteKeyHandlers.push([target, name, target[name]]); target[name] = null; } } catch { }
+            }
+        }
+    }
+    function restoreSiteKeys() {
+        for (const [target, name, handler] of siteKeyHandlers.splice(0)) { try { if (!target[name]) target[name] = handler; } catch { } }
+        ownedKeys.clear();
+    }
+
     window.addEventListener('keydown', event => {
-        if (!st.active || event.defaultPrevented || event.isComposing) return;
+        if (!st.active || event.isComposing) return;
+        // A website that already claimed an arrow or page key must not stop the reader from using it.
+        if (event.defaultPrevented && !/^(Arrow|Page|Home$|End$| $)/.test(event.key)) return;
         if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k') {
             event.preventDefault(); event.stopImmediatePropagation(); openCommands(); return;
         }
@@ -8148,6 +8844,7 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         const action = shortcutAction(key);
         if (!action) return;
         event.preventDefault(); event.stopImmediatePropagation();
+        ownedKeys.add(event.code);
         if (event.repeat && !['previous','next','pagePrevious','pageNext','slower','faster'].includes(key)) return;
         if (['returnPlayback','previous','next','pagePrevious','pageNext'].includes(key)) holdAutoScroll();
         action();
@@ -9026,6 +9723,7 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
     setInterval(()=>{if(st.active&&bsOn)bsReport();},1000);
     let bsDiagnostic='', bsEventKey='';
     const bsEvents=[];
+    let bsPhraseSeen=null;
     let bsReverseTrack=null, bsReverseTokens=[], bsSeekPending=null, bsSeekSerial=0;
     let bsData=GM_getValue(BS,null), bsIndexed=null, bsBuild=null, bsTrackCache=null;
     function bsFresh(){const d=GM_getValue(BS,null);return (d?.stamp||0)>=(bsData?.stamp||0)?d:bsData;}
@@ -9073,12 +9771,12 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         const offsets=[];let offset=0;for(const c of item.text){for(const n of bsNorm(c))offsets.push([offset,offset+c.length]);offset+=c.length;}if(offsets.length!==t.length)return;
         let prev=new Float32Array(t.length+1), starts=Array.from({length:t.length+1},(_,i)=>i);
         for(let i=1;i<=q.length;i++){const cur=new Float32Array(t.length+1),next=[0];cur[0]=prev[0]+bsGap(q[i-1]);for(let j=1;j<=t.length;j++){const a=prev[j]+bsGap(q[i-1]),b=cur[j-1]+bsGap(t[j-1]),c=prev[j-1]+bsCost(q[i-1],t[j-1]);cur[j]=Math.min(a,b,c);next[j]=c<=a&&c<=b?starts[j-1]:a<=b?starts[j]:next[j-1];}prev=cur;starts=next;}
-        let end=1;for(let j=2;j<=t.length;j++)if(prev[j]<prev[end])end=j;const start=starts[end];if(start>=end||1-prev[end]/q.length<(cfg.biliConfidence??75)/100)return;
+        const seen=bsPhraseSeen&&bsPhraseSeen.item===item?bsPhraseSeen:null,before=seen?(seen.from===cue.from?seen.before:seen.from<cue.from?seen.end:0):0;const cost=j=>prev[j]+(before&&starts[j]<before-1?.4+.15*Math.min(before-starts[j],q.length):0);let end=1;for(let j=2;j<=t.length;j++)if(cost(j)<cost(end))end=j;const start=starts[end];if(start>=end||1-prev[end]/q.length<(cfg.biliConfidence??75)/100)return;bsPhraseSeen={item,from:cue.from,end,before};
         bsWordSpan={item,cue,start:offsets[start][0],end:offsets[end-1][1]};if(cfg.biliGranularity==='word'){bsPaintWordNow();return;}const a=offsets[start][0],b=offsets[end-1][1],target=item.element,mark=el('span',item.text.slice(a,b));mark.className='cnr-spoken-word';target.classList.add('cnr-granular','cnr-speaking');paintedElement=target;target.replaceChildren(document.createTextNode(item.text.slice(0,a)),mark,document.createTextNode(item.text.slice(b)));if(cfg.navigation==='paginated'&&cfg.autoPageTurn&&st.playing)followPageCharacter(target,a,b-a);
     }
     async function bsReceive(data){if(data&&bsData&&data.stamp<bsData.stamp)return;bsData=data;if(!bsOn||!st.active||bsBusy)return;if(bsSeekPending){if(Date.now()>bsSeekPending.until){bsSeekPending=null;bsLast='';bsIndex=-1;bsNotice('Seek timed out — following current audio');}else if(bsSeekPending.search||!data||!bsSeekPending.command||data.seekAck!==bsSeekPending.command)return;else {bsSeekPending=null;bsLast='';bsIndex=-1;bsFailures=0;bsNotice('Seek acknowledged at '+bsClock(data.time));if(bsCandidateAnchor?.key===data.key&&Math.abs(data.time-bsCandidateAnchor.time)<5&&st.queue[bsCandidateAnchor.index]===bsCandidateAnchor.item){bsIndex=bsCandidateAnchor.index;}bsCandidateAnchor=null;}}if(data?.player&&Date.now()-data.stamp<45000){st.paused=!!data.paused;st.playing=!data.paused;updatePlayButton();}if(!data||data.error||!data.cue){if(data?.error)bsLast=data.error;return;}if(Date.now()-data.stamp>45000)return;
         const offset=(Number(cfg.biliOffsetMs)||0)/1000;if(offset){const track=bsTrackCache?.key===data.key?bsTrackCache:GM_getValue(BS+'-track',null);if(track?.key===data.key&&track.cues?.length){bsTrackCache=track;const time=data.time+offset;let lo=0,hi=track.cues.length;while(lo<hi){const m=(lo+hi)>>1;if(track.cues[m].from<=time)lo=m+1;else hi=m;}const i=Math.max(0,lo-1);data={...data,i,cue:track.cues[i],context:track.cues.slice(Math.max(0,i-1),i+3)};}}if(bsMemoTokens(data.cue.text).length<4)return;bsVisualCue=data.cue;const changed=data.key!==bsKey;const sig=data.key+':'+data.i;st.paused=!!data.paused;st.playing=!data.paused;updatePlayButton();if(sig===bsLast)return;const old=Number(bsLast.split(':').pop());const global=changed||bsIndex<0||Math.abs(data.i-old)>3||bsFailures>=2;bsKey=data.key;bsLast=sig;bsBusy=true;const serial=bsSeekSerial;
-        try{let hit=bsFind(data,global);if(!hit&&!global)hit=bsFind(data,true);if(!hit&&st.next&&(bsIndex>=st.queue.length-12||bsIndex<0&&bsFailures<2)&&!st.loading&&cfg.autoLoad){await loadChapter(st.next);if(!bsOn||!st.active||serial!==bsSeekSerial)return;hit=bsFind(data,true);}if(!hit){bsDiagnostic='No confident match — holding position';bsFailures++;return;}if(!bsOn||!st.active||serial!==bsSeekSerial)return;bsFailures=0;bsDiagnostic=Math.round(hit.score*100)+'% · '+st.queue[hit.i].text;bsIndex=hit.i;if(st.index!==hit.i||!st.currentElement){st.index=hit.i;highlightCurrent();}bsPaintPhrase(st.queue[hit.i],data.cue);if(st.next&&cfg.autoLoad&&hit.i>=st.queue.length-8&&!st.loading)loadChapter(st.next);
+        try{let hit=bsFind(data,global);if(!hit&&!global)hit=bsFind(data,true);if(!hit&&st.next&&(bsIndex>=st.queue.length-12||bsIndex<0&&bsFailures<2)&&!st.loading&&cfg.autoLoad){await loadChapter(st.next);if(!bsOn||!st.active||serial!==bsSeekSerial)return;hit=bsFind(data,true);}if(!hit){bsDiagnostic='No confident match — holding position';bsFailures++;return;}if(!bsOn||!st.active||serial!==bsSeekSerial)return;if(!global&&bsIndex>=0&&Math.abs(hit.i-bsIndex)>40&&bsFailures<2){bsFailures++;bsDiagnostic='Ignoring a distant repeat of this line — holding position';return;}bsFailures=0;bsDiagnostic=Math.round(hit.score*100)+'% · '+st.queue[hit.i].text;bsIndex=hit.i;if(st.index!==hit.i||!st.currentElement){st.index=hit.i;highlightCurrent();}bsPaintPhrase(st.queue[hit.i],data.cue);if(st.next&&cfg.autoLoad&&hit.i>=st.queue.length-8&&!st.loading)loadChapter(st.next);
         }catch(e){bsDiagnostic='Matching error: '+e.message;console.error(e);}finally{bsBusy=false;bsReport();}}
     // Word highlighting inside one subtitle line. The line's start and end are known; the words
     // in between are placed by how long each should take, and then pinned to the narrator's real
