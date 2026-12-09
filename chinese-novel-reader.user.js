@@ -1,9 +1,8 @@
 // ==UserScript==
 // @name         Chinese Novel Reader + Edge TTS
 // @namespace    local.novelreader
-// @version      3.1.0
+// @version      3.30.20
 // @description  Continuous novel reader with dialogue grouping, adjustable gaps and TTS prefetch
-// @match        https://*.github.io/novel-reader/*
 // @match        *://*.ixdzs.tw/*
 // @match        *://*.ixdzs8.com/*
 // @match        *://*.twkan.com/*
@@ -80,6 +79,11 @@
 // @connect      bilivideo.cn
 // @connect      akamaized.net
 // @connect      szbdyd.com
+// @connect      baozimh.com
+// @connect      twmanga.com
+// @connect      webmota.com
+// @connect      bzcdn.net
+// @connect      localhost
 // @connect      api.bilibili.com
 // @connect      hdslb.com
 // @connect      aisubtitle.hdslb.com
@@ -88,6 +92,7 @@
 // @require      https://cdn.jsdelivr.net/npm/pinyin-pro@3.26.0/dist/index.js
 // @grant        GM_xmlhttpRequest
 // @grant        unsafeWindow
+// @grant        GM_info
 // @connect      127.0.0.1
 // @connect      www.mdbg.net
 // @connect      www.moedict.tw
@@ -101,6 +106,7 @@
     "use strict";
 
     if (document.getElementById("cnr-launch")) return;
+    if (document.querySelector('meta[name="cnr-app"]') && typeof GM_info !== "undefined" && GM_info.scriptHandler) return;
     const BS = "cnr-bili-sync-v4";
     if(location.hostname === "www.bilibili.com"){biliBridge();return;}
 
@@ -147,15 +153,15 @@
         showChapterETA: false, animateOrientation: true, navigation: "continuous", pageMargin: 40, horizontalPageTop: -1, horizontalPageBottom: -1, horizontalPageSide: -1, horizontalPageGutter: -1, verticalPageTop: -1, verticalPageBottom: -1, verticalPageSide: -1, verticalPageGutter: -1, pageAnimation: "slide", pageAnimationDuration: 450, pageCurlShadow: 35, pageArrangement: "single", centeredPageWidth: 70, showPageNumber: true, showPageNavigator: true, showSpreadDivider: true, autoPageTurn: true,
         clockCorner: "tr", clockSize: 17, clockOpacity: 45,
         cinematicZoom: true, zoomIntensity: 20, zoomCurve: "linear", installedFonts: [],
-        textCurve: 0, activeScale: 110, inactiveBrightness: 100, distanceFade: 100, activeBrightness: 100, imageSettings: {},
+        textCurve: 0, activeScale: 110, inactiveBrightness: 80, distanceFade: 45, activeBrightness: 100, imageSettings: {},
         aiBackground: false,
         aiPrefetch: true,
         textLayout: "classic", chapterTitlePosition: "left",
         sentenceClick: "play", volume: 100, muted: false, repeatSentence: 1,
         scriptConvert: "off", dim: 0, warmth: 0, focusMode: false, paragraphIndent: true, justifyText: false,
         resumePosition: true, pinControls: false, playerExpanded: false, showPinyinLine: false,
-        autoScrollSpeed: 40, autoPageSeconds: 20, tapZones: true, panelStyle: "glass", glassOpacity: 62, progressLine: true, railCollapsed: false, floatingButtons: true, selectionToolbar: "icons",
-        biliURL: "", biliConfidence: 75, biliRange: 500, biliReorder: true, biliPinyin: true, biliOffsetMs: 0, biliGranularity: "sentence",
+        autoScrollSpeed: 40, autoPageSeconds: 20, tapZones: true, panelStyle: "glass", glassOpacity: 62, progressLine: true, railCollapsed: false, companionMode: "follow", companionPics: true, companionNear: true, companionStack: true, companionPrefetch: true, companionAutoLink: true, companionLoadAhead: 2, companionMatchAhead: 3, comicAhead: 3, companionSide: "right", settingsSide: "right", panelsPush: true, picScale: 100, picArrive: "drop", picLayout: "between", picSide: "alternate", picFloatWidth: 42, picColumnWidth: 340, picFrame: "rounded", picButtons: "always", picChapterMotion: "fade", picFoundMotion: "ring", companionPicWidth: 60, companionPicHeight: 60, companionRibbon: true, browserVoice: "", floatingButtons: true, selectionToolbar: "icons",
+        biliURL: "", biliConfidence: 75, biliRange: 500, biliReorder: true, biliPinyin: true, biliOffsetMs: 0, biliGranularity: "sentence", biliStart: "keep",
     };
 
 
@@ -396,7 +402,7 @@
             handle = GM_xmlhttpRequest({
                 method: options.method || "GET",
                 url,
-                timeout: 30000,
+                timeout: options.timeout || 30000,
                 headers: options.headers || {},
                 data: options.data,
                 responseType: options.binary ? "blob" : "text",
@@ -434,12 +440,28 @@
         ["zh-CN-XiaoxiaoNeural", "Xiaoxiao", "女聲", "Mandarin, female"],
         ["zh-TW-YunJheNeural", "YunJhe", "臺灣男聲", "Taiwan, male"]
     ];
-    const ENGINES = [
+    // The offline app has no local servers of its own: it plays the narration saved on the device, and uses the
+    // browser's voice for anything that is not saved.
+    const ENGINES = window.__cnrStandalone ? [
+        ["auto", "Saved Edge voice, then browser", "已儲存 Edge 語音，其次瀏覽器", "Plays saved narration; the browser voice for the rest"],
+        ["browser", "Browser", "瀏覽器", "Voices built into this browser"]
+    ] : [
         ["auto", "Automatic", "自動", "Edge first, browser voice if Edge fails"],
         ["edge", "Edge only", "僅 Edge", "Local Edge TTS server"],
         ["melo", "MeloTTS", "MeloTTS", "Offline, on your GPU"],
         ["browser", "Browser", "瀏覽器", "Voices built into this browser"]
     ];
+    // The voice list follows the engine: Edge voices for Automatic and Edge, the browser's own Chinese voices for Browser.
+    // MeloTTS has one voice of its own, so it has no list.
+    const edgeVoiceChoices = () => VOICES.map(v => [v[0], `${v[1]} (${nt(v[3], v[2])})`]);
+    const browserVoiceChoices = () => {
+        let list = [];
+        try { list = (window.speechSynthesis?.getVoices() || []).filter(v => /^zh/i.test(v.lang)); } catch { }
+        const out = [["", nt("Automatic (best Chinese voice)", "自動（最佳中文語音）")], ...list.map(v => [v.voiceURI, `${v.name} (${v.lang})`])];
+        if (cfg.browserVoice && !out.some(o => o[0] === cfg.browserVoice)) out.push([cfg.browserVoice, cfg.browserVoice]);
+        return out;
+    };
+    const usesEdgeVoice = () => !["browser", "melo"].includes(cfg.ttsEngine);
     const SPEED_MIN = 0.5, SPEED_MAX = 3;
     const CONTROLS_DELAY = 3500;
     // Options that were removed from the interface. They keep these values.
@@ -461,7 +483,7 @@
     // The reading library (bookmarks, notes, positions, history, time read, which sites hold which book) is kept
     // in the userscript's own storage, which every website the script runs on shares. Everything else
     // (settings and so on) stays with the website it was set on.
-    const SHARED_KEYS = new Set(["cnr-bookmarks-v1", "cnr-annotations-v1", "cnr-progress-v1", "cnr-chapters-v1", "cnr-stats-v1", "cnr-books-v1"]);
+    const SHARED_KEYS = new Set(["cnr-bookmarks-v1", "cnr-annotations-v1", "cnr-progress-v1", "cnr-chapters-v1", "cnr-stats-v1", "cnr-books-v1", "cnr-filter-profiles-v1"]);
     const sharedStore = typeof GM_getValue === "function" && typeof GM_setValue === "function";
 
     function readStore(key, fallback) {
@@ -538,6 +560,34 @@
         return convert ? convert(String(text || "")) : text;
     }
 
+    // Content filters match the way the text is read, not byte for byte: the same phrase in either script, with or without
+    // spaces or full-width forms, so a sentence copied from the screen finds its paragraph.
+    function filterKey(text) {
+        return convertScript(String(text || ""), "simplified").normalize("NFKC").replace(/[\s\u200b-\u200f\u2060\ufeff]+/g, "");
+    }
+    function filterReaderText(raw, rules = cfg) {
+        let result = String(raw || "");
+        for (const rule of String(rules.replaceRules || "").split(/\r?\n/)) {
+            const divider = rule.indexOf("=>");
+            if (divider < 1) continue;
+            const from = rule.slice(0, divider).trim(), to = rule.slice(divider + 2).trim();
+            if (!from) continue;
+            if (result.includes(from)) { result = result.split(from).join(to); continue; }
+            const simple = convertScript(result, "simplified");
+            const pattern = [...convertScript(from, "simplified").normalize("NFKC")].filter(c => !/[\s\u200b-\u200f\u2060\ufeff]/.test(c))
+                .map(c => c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[\\s\\u200b-\\u200f\\u2060\\ufeff]*");
+            if (!pattern) continue;
+            const found = new RegExp(pattern, "gu");
+            if (found.test(simple)) result = simple.replace(new RegExp(pattern, "gu"), () => to);
+            else {
+                const flat = simple.normalize("NFKC");
+                if (new RegExp(pattern, "u").test(flat)) result = flat.replace(new RegExp(pattern, "gu"), () => to);
+            }
+        }
+        const blocked = String(rules.removeLines || "").split(/\r?\n/).map(filterKey).filter(Boolean);
+        return result.split(/\r?\n/).filter(line => { const key = filterKey(line); return !blocked.some(phrase => key.includes(phrase)); }).join("\n").trim();
+    }
+
     // Saved bookmarks and notes must still match after switching scripts.
     function quoteVariants(quote) {
         return [...new Set([quote, convertScript(quote, "simplified"), convertScript(quote, "traditional")])]
@@ -582,6 +632,12 @@
             accent = mixHex(accent, fg, i / 10);
         }
         st.root.dataset.tone = relativeLuminance(bg) > 0.35 ? "light" : "dark";
+        // A theme with colours of its own for the controls (panels, raised parts, quiet text, lines) uses them, otherwise they are mixed from page and text.
+        const key = Object.keys(themePalettes).find(k => themeKeys.every((name, i) => String(cfg[name]).toLowerCase() === themePalettes[k][i]));
+        const extra = themeExtras[key];
+        for (const [prop, value] of [["--cx-surface", extra?.surface], ["--cx-raised", extra?.raised], ["--cx-ink-2", extra?.muted], ["--cx-line", extra?.line]]) {
+            if (value) st.root.style.setProperty(prop, value); else st.root.style.removeProperty(prop);
+        }
         st.root.style.setProperty("--cx-accent", accent);
         st.root.style.setProperty("--cx-on-accent",
             contrastRatio(accent, "#000000") > contrastRatio(accent, "#ffffff") ? "#0b0d10" : "#ffffff");
@@ -619,7 +675,16 @@
         // Some sites only name the book in the page description: "蠱真人,蠱真人小說閱讀,…".
         const words = [doc.querySelector('meta[name="description"]')?.content, doc.querySelector('meta[name="keywords"]')?.content].join(",").split(/[,，、]/).map(clean).filter(Boolean);
         const described = ok(words[0]) && words.filter(w => w.includes(words[0])).length >= 3 ? words[0] : "";
-        const named = heads[0] || linked || prefix || later || fromTitle[0] || crumb[0] || described;
+        // A link whose words open or close the page's own title is the book: "超神機械師001 初生 | 黃金屋中文" with a link
+        // "超神機械師" in the page. The site's name, which only closes the title, is never a link to the book itself.
+        const heading = clean(doc.querySelector('meta[property="og:title"]')?.content || "");
+        const titles = [clean(doc.title), heading].filter(Boolean);
+        const deep = a => { try { return new URL(a.getAttribute("href"), loc.href).pathname.replace(/\/+$/, "").length > 1; } catch { return false; } };
+        const anchored = [...doc.querySelectorAll("a[href]")].filter(deep).map(a => bare(a.getAttribute("title") || a.textContent)).filter(ok)
+            .filter(t => titles.some(x => x.startsWith(t))).sort((a, b) => b.length - a.length)[0]
+            || [...doc.querySelectorAll("a[href]")].filter(deep).map(a => bare(a.getAttribute("title") || a.textContent)).filter(ok)
+                .filter(t => heading.endsWith(" " + t)).sort((a, b) => b.length - a.length)[0] || "";
+        const named = heads[0] || linked || anchored || prefix || later || fromTitle[0] || crumb[0] || described;
         return named || host;
     }
 
@@ -660,6 +725,12 @@
         timer: '<path d="M19 15.500A8 8 0 0 1 8.500 5a8 8 0 1 0 10.500 10.500z"/>',
         tv: '<rect x="3" y="7" width="18" height="13" rx="3"/><path d="M8 3l3 4M16 3l-3 4M10 11.5v4l4-2z"/>',
         scroll: '<path d="M4 6h9M4 12h9M4 18h6M18 5v14M15 16l3 3 3-3"/>',
+        eye: '<path d="M2.500 12s3.500-6.500 9.500-6.500S21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12z"/><circle cx="12" cy="12" r="2.800"/>',
+        link: '<path d="M10 14a4 4 0 0 0 5.700 0l3-3a4 4 0 0 0-5.700-5.700l-1 1M14 10a4 4 0 0 0-5.700 0l-3 3a4 4 0 0 0 5.700 5.700l1-1"/>',
+        scan: '<path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M8 12h8"/>',
+        check: '<path d="M5 12.500l4.500 4.500L19 7.500"/>',
+        sidebar: '<rect x="3.500" y="4.500" width="17" height="15" rx="3"/><path d="M14.500 4.500v15"/>',
+        gallery: '<rect x="3.500" y="7" width="13" height="11" rx="2"/><path d="M8 3.500h10.500a2 2 0 0 1 2 2V14M3.500 15l4-3.500 3 2.500 2-1.500 3.500 3"/>',
         expand: '<path d="M6 14.500l6-6 6 6"/>',
         collapse: '<path d="M6 9.500l6 6 6-6"/>',
         list: '<path d="M9 6h11M9 12h11M9 18h11M4.500 6h.010M4.500 12h.010M4.500 18h.010"/>',
@@ -760,6 +831,32 @@
     }
 
     // One place where a setting changes. Reading-mode keys keep the position.
+    // Anything that is waiting shows the same ring as the Downloads list: a class "pending" on the line or button.
+    function pend(text) { return /(…|\.\.\.)\s*$/.test(String(text || "")) ? " pending" : ""; }
+
+    // Dragging in the colour picker changes the picture, not the saved settings: the reader's colour variables are set once
+    // per frame, and the full apply and the save happen when the pointer is released.
+    const themeLiveHooks = [];
+    let liveFrame = 0;
+    function applyColourLive(key, value) {
+        cfg[key] = value;
+        if (liveFrame) return;
+        liveFrame = requestAnimationFrame(() => {
+            liveFrame = 0;
+            const root = st.root;
+            if (!root) return;
+            const set = (name, v) => root.style.setProperty(name, v);
+            set("--bg", cfg.background); set("--fg", cfg.foreground);
+            set("--highlight-color", cfg.highlightColor); set("--classic-highlight-color", cfg.classicHighlightColor);
+            set("--cursor-highlight-color", cfg.cursorHighlightColor);
+            set("--cnr-hover-highlight-bg", hoverHighlightRGB(cfg.cursorHighlightColor).hover);
+            set("--cnr-hover-highlight-border", hoverHighlightRGB(cfg.cursorHighlightColor).border);
+            refreshReaderBackground();
+            applyChromeTheme();
+            themeLiveHooks.forEach(run => run());
+        });
+    }
+
     function setSetting(key, value, options = {}) {
         if (key === "orientation") switchOrientation(value);
         else if (key === "navigation") switchNavigation(value);
@@ -830,6 +927,7 @@
         bind(row, () => {
             const current = String(options.read ? options.read() : cfg[key]);
             for (const b of group.children) b.setAttribute("aria-pressed", String(b.dataset.value === current));
+            options.after?.(group);
             visibility(row, options);
         });
         return row;
@@ -925,27 +1023,90 @@
         return row;
     }
 
+    // A colour swatch that opens a small picker inside the panel (a square for shade and a strip for hue), so it can never
+    // run off the edge of the window the way the browser's own popup does.
     function colorControl(parent, label, key, options = {}) {
         const row = settingRow(parent, label, options, "cx-color-row");
-        const picker = el("input");
-        picker.type = "color";
-        picker.setAttribute("aria-label", label + nt(" picker", " 選色器"));
-        picker.dataset.cnrSetting = key;
+        const swatch = el("button");
+        swatch.type = "button";
+        swatch.className = "cx-swatch";
+        swatch.setAttribute("aria-label", label + nt(" picker", " 選色器"));
+        swatch.setAttribute("aria-expanded", "false");
+        swatch.dataset.cnrSetting = key;
         const hex = el("input");
         hex.type = "text";
         hex.maxLength = 7;
         hex.className = "cx-hex";
         hex.setAttribute("aria-label", label + nt(" hex colour", " 色碼"));
         hex.dataset.cnrSetting = key;
-        picker.oninput = () => setSetting(key, picker.value, options);
+        const pad = el("div");
+        pad.className = "cx-colorpad";
+        pad.hidden = true;
+        const wrap = el("div");
+        wrap.className = "cx-colorfield";
+        const canvas = el("canvas");
+        canvas.width = 256; canvas.height = 150;
+        const mark = el("i");
+        wrap.append(canvas, mark);
+        const hue = el("input");
+        hue.type = "range"; hue.min = "0"; hue.max = "359"; hue.step = "1";
+        hue.className = "cx-hue";
+        hue.setAttribute("aria-label", label + nt(" hue", " 色相"));
+        pad.append(wrap, hue);
+        const hsv = { h: 0, s: 0, v: 0 };
+        const clamp01 = x => Math.max(0, Math.min(1, x));
+        const toRgb = (h, s, v) => { const f = n => { const k = (n + h / 60) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); }; return [f(5), f(3), f(1)].map(x => Math.round(x * 255)); };
+        const toHex = () => "#" + toRgb(hsv.h, hsv.s, hsv.v).map(x => x.toString(16).padStart(2, "0")).join("");
+        const fromHex = value => {
+            const [r, g, b] = [1, 3, 5].map(i => parseInt(value.slice(i, i + 2), 16) / 255);
+            const max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+            hsv.v = max; hsv.s = max ? d / max : 0;
+            if (d) hsv.h = (max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60;
+        };
+        const draw = () => {
+            const g = canvas.getContext("2d");
+            const across = g.createLinearGradient(0, 0, canvas.width, 0);
+            across.addColorStop(0, "#fff"); across.addColorStop(1, `hsl(${hsv.h}, 100%, 50%)`);
+            g.fillStyle = across; g.fillRect(0, 0, canvas.width, canvas.height);
+            const down = g.createLinearGradient(0, 0, 0, canvas.height);
+            down.addColorStop(0, "rgba(0,0,0,0)"); down.addColorStop(1, "#000");
+            g.fillStyle = down; g.fillRect(0, 0, canvas.width, canvas.height);
+        };
+        const place = () => {
+            mark.style.left = hsv.s * 100 + "%";
+            mark.style.top = (1 - hsv.v) * 100 + "%";
+            hue.value = String(Math.round(hsv.h));
+            wrap.style.setProperty("--hue", `hsl(${hsv.h}, 100%, 50%)`);
+        };
+        const show = value => { swatch.style.background = value; if (document.activeElement !== hex) hex.value = value; };
+        const live = () => { const value = toHex(); show(value); applyColourLive(key, value); };
+        const commit = () => setSetting(key, toHex(), options);
+        let dragging = false;
+        const aim = event => {
+            const box = canvas.getBoundingClientRect();
+            hsv.s = clamp01((event.clientX - box.left) / box.width);
+            hsv.v = 1 - clamp01((event.clientY - box.top) / box.height);
+            place(); live();
+        };
+        wrap.onpointerdown = event => { dragging = true; wrap.setPointerCapture(event.pointerId); aim(event); event.preventDefault(); };
+        wrap.onpointermove = event => { if (dragging) aim(event); };
+        wrap.onpointerup = wrap.onpointercancel = () => { if (dragging) { dragging = false; commit(); } };
+        hue.oninput = () => { hsv.h = Number(hue.value); draw(); place(); live(); };
+        hue.onchange = commit;
+        swatch.onclick = () => {
+            pad.hidden = !pad.hidden;
+            swatch.setAttribute("aria-expanded", String(!pad.hidden));
+            if (!pad.hidden) { fromHex(/^#[0-9a-f]{6}$/i.test(cfg[key]) ? cfg[key] : "#000000"); draw(); place(); }
+        };
         hex.onchange = () => {
             if (/^#[0-9a-f]{6}$/i.test(hex.value)) setSetting(key, hex.value.toLowerCase(), options);
             else hex.value = cfg[key];
         };
-        row.append(picker, hex);
+        row.append(swatch, hex, pad);
         bind(row, () => {
-            picker.value = /^#[0-9a-f]{6}$/i.test(cfg[key]) ? cfg[key] : "#000000";
-            if (document.activeElement !== hex) hex.value = cfg[key];
+            const value = /^#[0-9a-f]{6}$/i.test(cfg[key]) ? cfg[key] : "#000000";
+            show(value);
+            if (!pad.hidden && !dragging) { fromHex(value); draw(); place(); }
             visibility(row, options);
         });
         return row;
@@ -978,7 +1139,7 @@
         page.append(group);
         bind(group, () => visibility(group, options));
         if (options.reset) {
-            const reset = textButton(group, nt("Reset sliders", "重設滑桿"), () => {
+            const reset = textButton(group, options.resetLabel || nt("Reset sliders", "重設滑桿"), () => {
                 for (const input of body.querySelectorAll("input[type=range][data-cnr-setting]")) {
                     // Hidden orientation-specific sliders keep their values.
                     if (input.closest(".cx-row").hidden) continue;
@@ -987,6 +1148,8 @@
                 }
                 for (const key of options.resetKeys || []) cfg[key] = defaults[key];
                 applySettings();
+                try { options.onReset?.(); } catch { /* fine */ }
+                try { syncSettingsControls(); } catch { /* fine */ }
             }, "quiet");
             reset.classList.add("cx-group-reset");
             if (options.resetKeys) group.dataset.resetKeys = "";
@@ -1379,7 +1542,7 @@
 
     // User-managed content filtering.
     // Rules are literal strings, not regular expressions.
-    function filterReaderText(raw, rules = cfg) {
+    function filterReaderTextOriginal(raw, rules = cfg) {
         let result = String(raw || "");
 
         const replacements = String(rules.replaceRules || "")
@@ -1509,6 +1672,8 @@
         navIndicators();
     }
 
+    let failedAutoLoadUrl = null;
+
     async function loadChapter(current, initial = false) {
         if (
             !st.active ||
@@ -1517,33 +1682,51 @@
             st.chapters.has(current)
         ) return false;
 
+        const root = st.root;
         st.loading = true;
         setStatus("Loading chapter...");
 
         let success = false;
 
         try {
-            const doc = initial
-                ? document
-                : new DOMParser().parseFromString(
-                    (await http(current).promise).responseText,
-                    "text/html"
-                );
-
-            if (!st.active) return false;
-
-            navCollect(doc,current);
-            appendChapter(parseChapter(doc, current), current);
-            success = true;
+            // The website comes first. Only if it cannot be read is the copy saved earlier used.
+            let chapter = null, usedSaved = false;
+            if (initial) {
+                navCollect(document, current);
+                chapter = parseChapter(document, current);
+            } else {
+                try {
+                    const doc = new DOMParser().parseFromString((await http(current).promise).responseText, "text/html");
+                    if (!st.active || st.root !== root) return false;
+                    chapter = parseChapter(doc, current);
+                    navCollect(doc, current);
+                } catch (failure) {
+                    if (!st.active || st.root !== root) return false;
+                    chapter = await appSavedChapter(current);
+                    if (!chapter) throw failure;
+                    usedSaved = true;
+                }
+            }
+            if (!st.active || st.root !== root) return false;
+            appendChapter(chapter, current);
+            if (usedSaved) setStatus("Website unreachable · showing the saved copy of this chapter");
             refreshView();
+            failedAutoLoadUrl = null;
+            success = true;
 
         } catch (error) {
+            if (!st.active || st.root !== root) return false;
+            failedAutoLoadUrl = current;
             console.error("[Novel Reader]", error);
             ui.loadError = error.message;
             setStatus("Chapter error: " + error.message);
         } finally {
-            st.loading = false;
-            setTimeout(autoLoad, 250);
+            if (st.root === root) {
+                st.loading = false;
+                if (success) setTimeout(() => {
+                    if (st.root === root) autoLoad();
+                }, 250);
+            }
         }
 
         return success;
@@ -1555,7 +1738,8 @@
             navPending ||
             !cfg.autoLoad ||
             st.loading ||
-            !st.next
+            !st.next ||
+            st.next === failedAutoLoadUrl
         ) return;
 
         const remaining = cfg.orientation==='vertical' ? st.content.scrollWidth-st.content.clientWidth+st.content.scrollLeft : document.documentElement.scrollHeight-innerHeight-scrollY;
@@ -1592,6 +1776,7 @@
     async function loadSystemFonts() {
         try {
             try {
+                if (window.__cnrStandalone) throw Error('Not available in the app');
                 const response = await http('http://127.0.0.1:8768/fonts').promise;
                 const data = JSON.parse(response.responseText);
                 if (!data.fonts?.length) throw Error('No Chinese fonts returned');
@@ -1842,6 +2027,13 @@
             node.style.setProperty('--cnr-fade', Math.max(.03,cfg.inactiveBrightness/100*(1-distance*cfg.distanceFade/100)));
             node.style.setProperty('--cnr-curve', (cfg.textCurve*distance*distance*.45)+'px');
         }
+        // Comic pictures placed in the text fade with the lines around them.
+        for (const node of st.content.querySelectorAll('.cc-fig')) {
+            const rect = node.getBoundingClientRect();
+            if (vertical ? rect.right < -innerWidth || rect.left > innerWidth*2 : rect.bottom < -innerHeight || rect.top > innerHeight*2) continue;
+            const distance = Math.min(1, Math.abs((vertical?(rect.left+rect.right)/2:(rect.top+rect.bottom)/2)-center)/Math.max(1,center));
+            node.style.setProperty('--cnr-fade', Math.max(.12,cfg.inactiveBrightness/100*(1-distance*cfg.distanceFade/100)));
+        }
     }
 
     // =====================================
@@ -1953,20 +2145,29 @@
     function unpackSpread(chapter) {
         for (const leaf of chapter.querySelectorAll(':scope > .cnr-vertical-leaf')) leaf.replaceWith(...leaf.childNodes);
     }
+    // Vertical double-page spread: the chapter's paragraphs and pictures are poured into leaves one at a time and each leaf is
+    // measured, so a picture that floats (panoramic, landscape, square) shortens the columns around it and the leaf still holds.
+    // A picture without a shape yet, or a full-page one, gets a leaf to itself.
     function packVerticalSpread(chapter, leafWidth, gap) {
-        const blocks=[...chapter.children].filter(n=>n.matches('h2,p'));
-        const sizes=blocks.map(n=>n.getBoundingClientRect().width + (parseFloat(getComputedStyle(n).marginLeft)||0) + (parseFloat(getComputedStyle(n).marginRight)||0));
-        if(leafWidth<40 || sizes.some(w=>w>leafWidth)) return false;
-        let leaf=null, used=0;
-        blocks.forEach((n,i)=>{
-            if(!leaf || used+sizes[i]>leafWidth+.1){
-                leaf=el('div'); leaf.className='cnr-vertical-leaf';
-                leaf.style.blockSize=leafWidth+'px'; leaf.style.marginBlockEnd=gap+'px';
-                chapter.insertBefore(leaf,n); used=0;
-            }
-            leaf.append(n); used+=sizes[i];
-        });
-        if([...chapter.querySelectorAll('.cnr-vertical-leaf')].some(n=>n.scrollWidth>n.clientWidth+2)) {unpackSpread(chapter);return false;}
+        const blocks=[...chapter.children].filter(n=>n.matches('h2,p,.cc-fig,.cc-stack'));
+        if(leafWidth<40 || !blocks.length) return false;
+        const alone=n=>n.matches('.cc-fig,.cc-stack') && (!n.dataset.ccShape || n.dataset.ccShape==='full');
+        const fresh=(before,after)=>{
+            const leaf=el('div'); leaf.className='cnr-vertical-leaf';
+            leaf.style.blockSize=leafWidth+'px'; leaf.style.marginBlockEnd=gap+'px';
+            if(after) after.after(leaf); else chapter.insertBefore(leaf,before);
+            return leaf;
+        };
+        const fits=leaf=>leaf.scrollWidth<=leaf.clientWidth+2;
+        let leaf=null, closed=true;
+        for(const n of blocks){
+            if(!leaf || closed || alone(n)) leaf=fresh(n);
+            leaf.append(n);
+            if(leaf.childElementCount>1 && !fits(leaf)){ leaf=fresh(null,leaf); leaf.append(n); }
+            closed=alone(n);
+        }
+        const leaves=[...chapter.querySelectorAll(':scope > .cnr-vertical-leaf')];
+        if(leaves.some(n=>!fits(n))) {unpackSpread(chapter);return false;}
         return true;
     }
     let pageChapter=null, pageOffsets=[0], pageIndex=0, pageBusy=false, pageSignature='', pageAnchor=null;
@@ -2021,7 +2222,7 @@
                 pageExtent=(leaves.length-1)*stride+leafWidth;
             }else if(vertical){
                 const right=c.getBoundingClientRect().right;
-                const columns=[];
+                const columns=[...chapter.querySelectorAll('.cc-stack,.cc-fig')].filter(n=>!n.parentElement.closest('.cc-stack')).map(n=>{const r=n.getBoundingClientRect();return [right-r.right,right-r.left];});
                 for(const n of chapter.querySelectorAll('h2,.cnr-sentence,.cnr-silent')) {
                     const range=document.createRange(); range.selectNodeContents(n);
                     for(const r of [...n.getClientRects(), ...range.getClientRects()]) if(r.width>0) columns.push([right-r.right,right-r.left]);
@@ -2132,6 +2333,7 @@
                 }
             }
         }
+        try{curlDrawExtras(ctx,chapter,box,left,right);}catch(e){console.warn('CNR curl pictures:',e);}
         if(cfg.annotationStyle!=='hidden' && window.CSS?.highlights){
             for(let i=0;i<5;i++){const group=CSS.highlights.get('cnr-annotation-'+i);if(!group)continue;ctx.fillStyle=ctx.strokeStyle=annotationInk(i);ctx.lineWidth=2;ctx.lineCap=cfg.annotationStyle==='dotted'?'round':'butt';ctx.setLineDash(cfg.annotationStyle==='dotted'?[0.5,4]:[]);
                 for(const r of group){if(!chapter.contains(r.startContainer))continue;for(const q of r.getClientRects()){if(q.right<=left||q.left>=right||q.bottom<=box.top||q.top>=box.bottom)continue;const x=q.left-box.left,y=q.top-box.top;if(cfg.annotationStyle==='highlight')ctx.fillRect(x,y,q.width,q.height);else{ctx.beginPath();if(cfg.orientation==='vertical'){ctx.moveTo(x+2,y+1);ctx.lineTo(x+2,y+q.height-1);}else{ctx.moveTo(x+1,y+q.height-2);ctx.lineTo(x+q.width-1,y+q.height-2);}ctx.stroke();}}}
@@ -2614,6 +2816,43 @@
         corner.style.top = (grip.box.bottom - 46) + "px";
     }
 
+    // The comic pictures and the underline of linked sentences travel on the turning page too, like highlights do.
+    function curlDrawExtras(ctx, chapter, box, left, right) {
+        const hit = q => !(q.right <= left || q.left >= right || q.bottom <= box.top || q.top >= box.bottom);
+        const accent = getComputedStyle(st.root).getPropertyValue("--cx-accent").trim() || "#8b7bff";
+        for (const scene of chapter.querySelectorAll(".cc-scene")) {
+            const q = scene.getBoundingClientRect();
+            if (!q.width || !q.height || !hit(q)) continue;
+            ctx.save();
+            ctx.beginPath(); ctx.rect(q.left - box.left, q.top - box.top, q.width, q.height); ctx.clip();
+            ctx.fillStyle = "#111"; ctx.fillRect(q.left - box.left, q.top - box.top, q.width, q.height);
+            for (const img of scene.querySelectorAll("img")) {
+                if (!img.complete || !img.naturalWidth) continue;
+                const r = img.getBoundingClientRect();
+                try { ctx.drawImage(img, r.left - box.left, r.top - box.top, r.width, r.height); } catch { /* tainted: left blank */ }
+            }
+            ctx.restore();
+            if (scene.closest(".cc-fig.is-sug")) {
+                ctx.save(); ctx.strokeStyle = accent; ctx.lineWidth = 2; ctx.setLineDash([6, 4]);
+                ctx.strokeRect(q.left - box.left + 1, q.top - box.top + 1, q.width - 2, q.height - 2); ctx.restore();
+            }
+        }
+        for (const sentence of chapter.querySelectorAll(".cnr-sentence.cc-m, .cnr-sentence.cc-a")) {
+            const mine = sentence.classList.contains("cc-m");
+            ctx.save();
+            ctx.strokeStyle = mine ? accent : "#8a8a8a"; ctx.lineWidth = mine ? 2 : 1.5; ctx.setLineDash(mine ? [] : [1.5, 3]);
+            const vertical = getComputedStyle(sentence).writingMode.startsWith("vertical");
+            for (const r of sentence.getClientRects()) {
+                if (!hit(r)) continue;
+                ctx.beginPath();
+                if (vertical) { ctx.moveTo(r.right - box.left + 4, r.top - box.top); ctx.lineTo(r.right - box.left + 4, r.bottom - box.top); }
+                else { ctx.moveTo(r.left - box.left, r.bottom - box.top + 2); ctx.lineTo(r.right - box.left, r.bottom - box.top + 2); }
+                ctx.stroke();
+            }
+            ctx.restore();
+        }
+    }
+
 
     function runLightPageTurn(c,direction,duration){
         const spread=cfg.pageArrangement==='spread';
@@ -3007,7 +3246,7 @@
                     error
                 );
 
-                if (attempt === maxAttempts) {
+                if (attempt === maxAttempts || error?.noRetry) {
                     throw error;
                 }
 
@@ -4023,7 +4262,7 @@
     if(el&&cfg.dictionaryEnabled&&cfg.dictionaryAlt&&e.altKey){
       clearTimeout(selectionTimer);e.preventDefault();e.stopImmediatePropagation();const p=point(e,el);if(p?.word)lookup(p.word,e.clientX,e.clientY,p);return;
     }
-    if(el&&e.ctrlKey&&!e.altKey&&!e.metaKey){const p=point(e,el);if(p?.word){e.preventDefault();e.stopImmediatePropagation();window.open('https://reverend-insanity.fandom.com/wiki/Special:Search?query='+encodeURIComponent(p.word),'_blank','noopener');return;}}
+    if(el&&e.ctrlKey&&!e.altKey&&!e.metaKey&&!window.__cnrStandalone){const p=point(e,el);if(p?.word){e.preventDefault();e.stopImmediatePropagation();window.open('https://reverend-insanity.fandom.com/wiki/Special:Search?query='+encodeURIComponent(p.word),'_blank','noopener');return;}}
     const snapshot=selected();
     if(snapshot||(inContent(e)&&performance.now()<suppressUntil)){
       e.preventDefault();e.stopImmediatePropagation();if(snapshot)showSelection(snapshot);return;
@@ -4044,17 +4283,51 @@
   return { translate: translateSelection, lookup, visualize, disposePassage() { disposeViewer(); }, dismiss() { clearTimeout(selectionTimer); close(); hideButton(); closeViewer(); }, refresh() { if (!cfg.dictionaryEnabled) {close();hideButton();} else if (!cfg.dictionarySelection) hideButton(); } };
 })();
 
+    // Reading themes. Each is a small colour scheme, not one hue in several shades:
+    // [page, text, sentence marker, accent, current-word colour, dictionary page, dictionary text]
+    // and, for the controls, the colours that panels, raised parts, quiet text and lines take (see themeExtras).
     const themePalettes = {
         original: ['#000000','#e8e8e8','#6496ff','#6496ff','#ffe4ae','#24272e','#eeeeee'],
-        paper: ['#f5f6f4','#222724','#2f74c0','#3b82c4','#1d5f99','#ffffff','#222724'],
+        paper: ['#f5f6f4','#222724','#1f63ab','#1f63ab','#9b1c4a','#ffffff','#222724'],
+        solarlight: ['#fdf6e3','#2f4850','#165f9a','#165f9a','#8f2a14','#eee8d5','#2f4850'],
+        nord: ['#2e3440','#eceff4','#88c0d0','#88c0d0','#a0cdd9','#3b4252','#eceff4'],
+        solarized: ['#002b36','#d0dcdc','#35c0b4','#35c0b4','#49c6bc','#073642','#d0dcdc'],
+        gruvbox: ['#282828','#ebdbb2','#fe8019','#fe8019','#fea052','#3c3836','#ebdbb2'],
+        amber: ['#15110d','#efe2c8','#5fb8b0','#5fb8b0','#5fb8b0','#251e16','#efe2c8'],
+        jade: ['#0f1c19','#d5e6dc','#4fd1a1','#4fd1a1','#4fd1a1','#1a2f29','#d5e6dc'],
+        lavender: ['#17141f','#e8e3f1','#a78bfa','#a78bfa','#ab91fa','#252033','#e8e3f1'],
+        sepia: ['#2b2520','#e2d3b9','#d98c6a','#d98c6a','#e1a388','#38312a','#e2d3b9']
+    };
+    // Panels, raised parts, quiet text and lines of the controls, in colours of their own.
+    const themeExtras = {
+        solarlight: { surface: '#eee8d5', raised: '#f8f1dc', muted: '#4a6269', line: 'rgba(88,110,117,.28)' },
+        nord: { surface: '#3b4252', raised: '#434c5e', muted: '#bcc6d6', line: 'rgba(216,222,233,.18)' },
+        solarized: { surface: '#073642', raised: '#0e4857', muted: '#a9bdbf', line: 'rgba(147,161,161,.22)' },
+        gruvbox: { surface: '#32302f', raised: '#3f3b38', muted: '#c0af99', line: 'rgba(235,219,178,.18)' },
+        amber: { surface: '#211b14', raised: '#2e261b', muted: '#b3a283', line: 'rgba(239,226,200,.16)' },
+        jade: { surface: '#15271f', raised: '#1d352c', muted: '#8fb0a2', line: 'rgba(213,230,220,.16)' },
+        lavender: { surface: '#211c2d', raised: '#2c2640', muted: '#a49bb8', line: 'rgba(232,227,241,.16)' },
+        sepia: { surface: '#352e27', raised: '#42392f', muted: '#b4a68d', line: 'rgba(226,211,185,.18)' }
+    };
+    // The first versions of these themes, so a saved choice moves to the new colours.
+    const legacyThemes = {
         amber: ['#21170e','#f0d7ac','#c38d48','#d8a35c','#ffe4ae','#30251a','#f0d7ac'],
         nord: ['#2e3440','#eceff4','#88c0d0','#88c0d0','#a3d9eb','#303846','#eceff4'],
         jade: ['#10271e','#c5e5d2','#65b99b','#65b99b','#a5e8c5','#18382b','#c5e5d2'],
         lavender: ['#241a32','#e4d4f5','#b38ae9','#a078eb','#e8c8ff','#352641','#e4d4f5'],
         sepia: ['#302a23','#e2d3b9','#c4ad87','#c4ad87','#ffe4ae','#342d25','#e2d3b9']
     };
-    if(cfg.themePreset==='parchment' || (cfg.background==='#eee0c1' && cfg.foreground==='#493923')) { const keys=['background','foreground','classicHighlightColor','cursorHighlightColor','highlightColor','dictionaryBackground','dictionaryForeground'];keys.forEach((k,i)=>cfg[k]=themePalettes.sepia[i]); }
-    const themeKeys=['background','foreground','classicHighlightColor','cursorHighlightColor','highlightColor','dictionaryBackground','dictionaryForeground'];
+    const themeKeys = ['background','foreground','classicHighlightColor','cursorHighlightColor','highlightColor','dictionaryBackground','dictionaryForeground'];
+    if (cfg.themePreset === 'parchment' || (cfg.background === '#eee0c1' && cfg.foreground === '#493923')) themeKeys.forEach((k, i) => cfg[k] = themePalettes.sepia[i]);
+    for (const [name, old] of Object.entries(legacyThemes)) if (themeKeys.every((k, i) => String(cfg[k]).toLowerCase() === old[i])) themeKeys.forEach((k, i) => cfg[k] = themePalettes[name][i]);
+
+    // One couplet per theme, matched to its mood (night, paper, sunrise, snow, desert, autumn, candle, green hills, dusk, an old road).
+    const themeCouplets = {
+        original: ['月黑雁飛高', '單于夜遁逃'], paper: ['紙上得來終覺淺', '絕知此事要躬行'], solarlight: ['日出江花紅勝火', '春來江水綠如藍'],
+        nord: ['千山鳥飛絕', '萬徑人蹤滅'], solarized: ['大漠孤煙直', '長河落日圓'], gruvbox: ['停車坐愛楓林晚', '霜葉紅於二月花'],
+        amber: ['何當共剪西窗燭', '卻話巴山夜雨時'], jade: ['兩岸青山相對出', '孤帆一片日邊來'], lavender: ['夕陽無限好', '只是近黃昏'], sepia: ['古道西風瘦馬', '斷腸人在天涯']
+    };
+
     function syncTheme() {
         cfg.themePreset = Object.keys(themePalettes).find(k => themeKeys.every((key, i) => String(cfg[key]).toLowerCase() === themePalettes[k][i])) || "custom";
     }
@@ -4159,6 +4432,7 @@
         st.next = null;
         st.count = 0;
         st.loading = false;
+        failedAutoLoadUrl = null;
         st.queue = [];
         st.index = 0;
         st.chapters.clear();
@@ -4213,7 +4487,7 @@
     const navStorage = 'cnr-bookmarks-v1';
     function navMarks() { const saved=readStore(navStorage,[]); return Array.isArray(saved)?saved:[]; }
     function navSave(marks) { try { if(!writeStore(navStorage,marks))throw 0; return true; } catch { setStatus('Bookmark storage unavailable'); return false; } }
-    function navBookKey(url) { const u=new URL(url); return u.origin+u.pathname.replace(/\/[^/]+\/?$/, '/'); }
+    function navBookKey(url) { const u=new URL(url); const shared=u.pathname.match(/^(.*\/)(\d+),\d+(?:\.html?)?$/); if(shared) return u.origin+shared[1]+shared[2]+'/'; return u.origin+u.pathname.replace(/\/[^/]+\/?$/, '/'); }
     function navCollect(doc, base, directory=false) {
         const origin=new URL(base).origin;
         const candidates=[];
@@ -4227,7 +4501,7 @@
             // Prefer the container holding the largest concentration of chapter links.
             const counts=new Map();for(const c of candidates){for(let n=c.a.parentElement;n&&n!==doc.body;n=n.parentElement)counts.set(n,(counts.get(n)||0)+1);}
             const best=[...counts].sort((a,b)=>b[1]-a[1])[0];
-            if(best&&best[1]>=3){const entries=candidates.filter(c=>best[0].contains(c.a));const nums=entries.map(c=>navSequence(c.url)??navNumber(c.title));const unique=[...new Set(nums)].sort((a,b)=>a-b);navDirectoryLoaded=unique.length>1&&unique.every((n,i)=>!i||n===unique[i-1]+1);if(navDirectoryLoaded){navCatalog=new Map(entries.map(c=>[c.url,c.title]));for(const section of st.content.querySelectorAll(".cnr-chapter"))navCatalog.set(section.dataset.url,section.querySelector("h2")?.textContent||section.dataset.url);}else if(!navDirectoryLoaded){/* retain verified loaded chapters only */}}
+            if(best&&best[1]>=3){const entries=candidates.filter(c=>best[0].contains(c.a));const nums=entries.map(c=>navSequence(c.url)??navNumber(c.title));const unique=[...new Set(nums)].sort((a,b)=>a-b);navDirectoryLoaded=navListComplete(unique);if(navDirectoryLoaded){navCatalog=new Map(entries.map(c=>[c.url,c.title]));for(const section of st.content.querySelectorAll(".cnr-chapter"))navCatalog.set(section.dataset.url,section.querySelector("h2")?.textContent||section.dataset.url);}else if(!navDirectoryLoaded){/* retain verified loaded chapters only */}}
         }
     }
 
@@ -4488,7 +4762,11 @@
         let m = text.match(/^\s*(?:chapter|chap\.?|ch\.?|第)?\s*(\d{1,6})\s*(?:[章節节回话話]|[\s.、．:：_\-—)）]|$)/i);
         if (m) return Number(m[1]);
         m = text.match(/^\s*([零〇一二三四五六七八九十百千萬万兩两]+)\s*[章節节回]/);
-        return m ? navNumberBase(`第${m[1]}章`) : Infinity;
+        if (m) return navNumberBase(`第${m[1]}章`);
+        // "超神機械師 001 初生": the number sits between spaces after the book's name (long books reach four digits, so there is no year exception).
+        m = text.match(/(?:^|\s)0*(\d{1,5})(?=\s|$)/);
+        if (m) return Number(m[1]);
+        return Infinity;
     };
 
     // Many sites cut a long chapter into pages: "第二百零一節：標題 (1/2)", "(2/2)". They are one chapter.
@@ -4519,10 +4797,9 @@
         const registry = bookRegistry();
         const count = key => { const v = readStore(key, null); return Array.isArray(v) ? v.length : v && typeof v === "object" ? Object.keys(v).length : 0; };
         const info = typeof GM_info !== "undefined" ? GM_info.script || {} : {};
-        const id = String(info.uuid || "").slice(0, 6);
         const text = nt(
-            `Library: ${sharedStore ? "shared by all websites" : "this website only"} · ${plural(Object.keys(registry.groups).length, "book")}, ${plural(count("cnr-chapters-v1"), "chapter")} read, ${plural(count("cnr-annotations-v1"), "note")}` + (info.version ? ` · script ${info.version}${id ? " #" + id : ""}` : ""),
-            `資料庫：${sharedStore ? "所有網站共用" : "僅此網站"} · ${Object.keys(registry.groups).length} 本書、已讀 ${count("cnr-chapters-v1")} 章、${count("cnr-annotations-v1")} 則批註` + (info.version ? ` · 腳本 ${info.version}${id ? " #" + id : ""}` : ""));
+            `Library: ${sharedStore ? "shared by all websites" : "this website only"} · ${plural(Object.keys(registry.groups).length, "book")}, ${plural(count("cnr-chapters-v1"), "chapter")} read, ${plural(count("cnr-annotations-v1"), "note")}`,
+            `資料庫：${sharedStore ? "所有網站共用" : "僅此網站"} · ${Object.keys(registry.groups).length} 本書、已讀 ${count("cnr-chapters-v1")} 章、${count("cnr-annotations-v1")} 則批註`);
         list.append(Object.assign(el("p", text), { className: "cx-history-hint cx-library-note" }));
     }
 
@@ -4553,7 +4830,7 @@
         ["search", "Search", "搜尋", "search"],
         ["recent", "History", "紀錄", "clockface"]
     ];
-    let navReversed = false, navQueries = {};
+    let navReversed = false, navQueries = {}, navNotesSort = "new"; // notes: "new", "old" or "chapter"
 
     function downloadFile(name, content, type = "application/json") {
         const url = URL.createObjectURL(new Blob([content], { type }));
@@ -4743,6 +5020,7 @@
             } else b.textContent = item.text;
         }
         if (!total) emptyState(list, nt("No sentence matches. Try a shorter phrase.", "沒有相符句子，請嘗試較短的詞語。"));
+        compSearchHook(list, query);
         more();
     }
 
@@ -4755,10 +5033,19 @@
         const today = readingMinutes(1), week = readingMinutes(7);
         meta.textContent = nt(`${today} min today, ${week} min in the last 7 days`, `今日 ${today} 分鐘，近 7 天 ${week} 分鐘`);
         if (tools) {
-            textButton(tools, nt("By book", "按書籍"), () => { navHistory.view = "book"; navRender(); }, navHistory.view === "book" ? "chip selected" : "chip");
-            textButton(tools, nt("By day", "按日期"), () => { navHistory.view = "day"; navRender(); }, navHistory.view === "day" ? "chip selected" : "chip");
+            const views = el("div");
+            views.className = "cx-seg";
+            views.setAttribute("role", "group");
+            tools.append(views);
+            for (const [id, label] of [["book", nt("By book", "按書籍")], ["day", nt("By day", "按日期")]]) {
+                const b = button(views, label, () => { navHistory.view = id; navRender(); });
+                b.setAttribute("aria-pressed", String(navHistory.view === id));
+            }
         }
         repairBooks();
+        // The open book's full contents list gives the book's length, which the progress bars need.
+        if (!navDirectoryTried) navLoadDirectory().then(() => { if (st.root?.querySelector("#cnr-navigation.open") && navTab === "recent") navRender(); });
+        const totals = readStore(TOTALS_KEY, {});
         const registry = bookRegistry();
         const groupOf = book => registry.index[book] || book;
         // The pages of one chapter are one entry: the page read last, and how far through the whole chapter.
@@ -4831,8 +5118,19 @@
                 const head = button(card, "", () => { navHistory.open = open ? null : group.id; navHistory.renaming = null; navHistory.merging = null; navHistory.shown = 30; navRender(); });
                 head.className = "cx-book-head";
                 head.setAttribute("aria-expanded", String(open));
+                // How much of the whole book has been read: the furthest chapter reached, with how far into it.
+                // Progress is the number of the chapter you read last divided by the number of the book's last chapter, both from the same website,
+                // since chapter numbers differ between sites. A chapter number that does not fit inside the total is ignored, so no bar rather than a wrong one.
+                let bookPercent = null;
+                {
+                    const total = totals[latest.book] || 0;
+                    const no = chapterNumber(latest.url, latest.title);
+                    if (total && no >= 1 && no <= total) bookPercent = Math.max(1, Math.min(100, Math.round(no / total * 100)));
+                }
                 const bar = el("i");
-                bar.style.setProperty("--fill", (latest.percent || 0) + "%");
+                bar.style.setProperty("--fill", (bookPercent ?? 0) + "%");
+                bar.hidden = bookPercent === null;
+                if (bookPercent !== null) bar.title = nt(`${bookPercent}% of the book`, `全書 ${bookPercent}%`);
                 const chevron = el("span");
                 chevron.className = "cx-book-chevron";
                 const name = info?.title || latest.name || latest.title;
@@ -4858,7 +5156,7 @@
                 const words = el("div");
                 words.className = "cx-book-words";
                 words.append(Object.assign(el("strong", name), { className: "cx-book-title" }), el("span", nt("Last read: ", "上次讀到：") + latest.title), bar,
-                    el("small", `${timeText(latest.time, true)} · ${sites.join(" · ")} · ${nt(plural(group.entries.length, "chapter"), group.entries.length + " 章")}`));
+                    el("small", `${bookPercent !== null ? nt(`${bookPercent}% of the book`, `全書 ${bookPercent}%`) + " · " : ""}${timeText(latest.time, true)} · ${sites.join(" · ")} · ${nt(plural(group.entries.length, "chapter"), group.entries.length + " 章")}`));
                 head.append(cover, words, chevron);
                 if (!open) continue;
 
@@ -4901,9 +5199,10 @@
                 textButton(actions, nt("Merge with…", "合併…"), () => { navHistory.merging = group.id; navRender(); }, "chip");
                 if (Object.keys(info?.sites || {}).length > 1) textButton(actions, nt("Split by website", "按網站分開"), () => { unlinkBook(group.id); navHistory.open = null; navRender(); }, "chip");
                 textButton(actions, nt("Clear from history", "從紀錄清除"), () => {
-                    const log = readStore(CHAPTERS_KEY, {});
-                    for (const entry of group.entries) for (const page of entry.pages) delete log[page.book + "|" + page.url];
+                    const log = readStore(CHAPTERS_KEY, {}), progress = readProgress();
+                    for (const entry of group.entries) for (const page of entry.pages) { delete log[page.book + "|" + page.url]; if (progress[page.book]?.url === page.url) delete progress[page.book]; }
                     writeStore(CHAPTERS_KEY, log);
+                    writeStore(PROGRESS_KEY, progress);
                     navHistory.open = null;
                     navRender();
                 }, "chip");
@@ -4962,8 +5261,10 @@
                 } catch { setStatus(nt("Invalid annotation backup", "無效的批註備份")); }
             }), "chip");
             meta.textContent = nt(plural(mine.length, "note or highlight", "notes and highlights"), `${mine.length} 則批註`);
+            const NOTE_SORTS = { new: [nt("Newest first", "最新在前"), (a, b) => (b.created || 0) - (a.created || 0)], old: [nt("Oldest first", "最舊在前"), (a, b) => (a.created || 0) - (b.created || 0)], chapter: [nt("By chapter", "依章節"), (a, b) => navNumber(a.title) - navNumber(b.title) || a.start - b.start] };
+            textButton(tools, NOTE_SORTS[navNotesSort][0], () => { navNotesSort = { new: "old", old: "chapter", chapter: "new" }[navNotesSort]; navRender(); }, "chip").title = nt("Change the order of the notes", "切換批註排序");
             const shown = mine.filter(m => `${m.title} ${m.quote} ${m.note}`.toLowerCase().includes(query))
-                .sort((a, b) => navNumber(a.title) - navNumber(b.title) || a.start - b.start);
+                .sort(NOTE_SORTS[navNotesSort][1]);
             for (const m of shown) {
                 const row = navRow(list, "cnr-saved-row cx-note-row");
                 row.style.setProperty("--swatch", annotationPalette[annotationColour(m)]);
@@ -5021,7 +5322,16 @@
                 const b = button(row, "", () => navJump(m.url));
                 b.className = "cnr-nav-entry";
                 if (here) b.setAttribute("aria-current", "true");
-                b.append(el("span", m.title));
+                // "書名 第12章 標題" reads as a number and a title: the book's name is already at the top of the panel.
+                const parsed = m.title.match(/^(.*?)\s*(第\s*[\d零〇一二三四五六七八九十百千萬万兩两]+\s*[章节節回話话卷集])\s*(.*)$/);
+                if (parsed) {
+                    const number = el("span", parsed[2].replace(/\s+/g, ""));
+                    number.className = "cx-toc-no";
+                    const title = el("span", parsed[3] || parsed[1] || m.title);
+                    title.className = "cx-toc-title";
+                    b.append(number, title);
+                    b.classList.add("cx-toc-row");
+                } else b.append(el("span", m.title));
                 if (m.total > 1) { const pages = el("small", nt(`${m.total} parts`, `${m.total} 頁`)); pages.className = "cx-parts"; b.append(pages); }
                 if (marks.some(x => m.urls.includes(x.url))) {
                     const flag = el("span");
@@ -5072,13 +5382,54 @@
             if (tab === "search" && matchMedia("(hover: hover)").matches) input.focus({ preventScroll: true });
             else panel.querySelector(`[data-tab="${tab}"]`).focus({ preventScroll: true });
         }
-        if (tab === "toc") await navLoadDirectory(root);
+        if (tab === "toc") { navAddSaved(); await navLoadDirectory(root); navAddSaved(); }
+    }
+
+    // A contents list counts as complete when hardly any numbers are missing between its first and last chapter (some sites skip a few).
+    function navListComplete(unique) {
+        if (unique.length < 2 || !unique.every(Number.isFinite)) return false;
+        const first = unique[0], last = unique[unique.length - 1];
+        return unique.length >= 0.9 * (last - first + 1);
+    }
+
+    // Chapters saved on this device are listed in Contents even when the website's own list cannot be read.
+    async function navAddSaved() {
+        const book = navBook, root = st.root;
+        try {
+            const rows = await appIndex(appHash(book));
+            let added = 0;
+            for (const r of rows) if (r.url && !navCatalog.has(r.url)) { navCatalog.set(r.url, r.title || r.url); added++; }
+            // Chapters the Downloads list has found (by following "next") belong here too, saved or not.
+            for (const f of narr.found?.[appHash(book)]?.list || []) for (const u of f.urls || []) if (u && !navCatalog.has(u)) { navCatalog.set(u, f.title || u); added++; }
+            if (added && st.root === root && navBook === book && navTab === "toc") navRender();
+        } catch { /* the saved list is a bonus */ }
+    }
+
+    // The number of the book's last chapter, kept once a complete contents list has been read.
+    function navSaveTotal() {
+        if (!navDirectoryLoaded) return;
+        const numbers = sortedCatalog().map(r => chapterNumber(r.url, r.title)).filter(Number.isFinite);
+        const total = numbers.length > 1 ? Math.max(...numbers) : 0;
+        if (total < 2) return;
+        const totals = readStore(TOTALS_KEY, {});
+        if (totals[navBook] !== total) { totals[navBook] = total; writeStore(TOTALS_KEY, totals); }
+    }
+
+    // A chapter's own number: from the address (ixdzs), the title ("第12章", "12.", "超神機械師 001 初生"), or none.
+    function chapterNumber(url, title) {
+        const seq = navSequence(url);
+        if (seq != null) return seq;
+        const n = navNumber(title || "");
+        if (Number.isFinite(n)) return n;
+        const m = String(title || "").match(/(?:^|[\s·\-])0*(\d{1,5})(?=[\s.、:：]|$)/);
+        return m ? Number(m[1]) : NaN;
     }
 
     // The book's full contents page, fetched once.
     async function navLoadDirectory(root = st.root) {
         if (navDirectoryTried) return;
         navDirectoryTried = true;
+        navSaveTotal();
         const directory = /ixdzs\.tw$/.test(location.hostname) ? navBook
             : (navDirectory || (location.hostname.endsWith("novel543.com") ? new URL("dir", location.href).href : ""));
         if (directory && directory !== location.href) {
@@ -5086,6 +5437,7 @@
                 const doc = new DOMParser().parseFromString((await http(directory).promise).responseText, "text/html");
                 if (st.root === root) {
                     navCollect(doc, directory, true);
+                    navSaveTotal();
                     if (navTab === "toc") { navRender(); navShowCurrent(); }
                 }
             } catch { if (st.root === root) setStatus("Directory unavailable · showing discovered chapters"); }
@@ -5105,6 +5457,105 @@
         close.classList.add("cx-drawer-close");
         panel.append(header);
         for (const type of ["wheel", "touchstart", "touchmove", "touchend"]) panel.addEventListener(type, e => e.stopPropagation(), { passive: true });
+        new MutationObserver(() => pushUpdate()).observe(panel, { attributes: true, attributeFilter: ["class"] });
+        return panel;
+    }
+
+    // One rule for every panel: while it is open beside the text, the text moves into the free room (unless switched off in
+    // Settings > General, or the window is narrow). The comic panel always does this. A panel on the comic panel's side overlays.
+    function pushUpdate() {
+        const h = document.documentElement, narrow = window.innerWidth < 1000;
+        let pl = 0, pr = 0;
+        const cw = h.classList.contains("cnr-comp") ? parseInt(h.style.getPropertyValue("--cnr-comp-w")) || 0 : 0;
+        const cl = h.classList.contains("cnr-comp-left");
+        // Settings and the activity log keep out of the comic panel's way: with it open they sit on the other side.
+        for (const d of document.querySelectorAll("#cnr-typography-panel, #cnr-activity")) {
+            if (!d.classList.contains("cx-docked")) continue;
+            // A side the person chose (dragged to, or set in Settings) always stands; only the unchosen default steps aside.
+            const chosen = dockAll()[d.id]?.side || (d.id === "cnr-typography-panel" ? cfg.settingsSide : "");
+            d.classList.toggle("is-left", chosen ? chosen === "left" : cw ? !cl : false);
+        }
+        if (cw && window.innerWidth > 760) { if (cl) pl = cw; else pr = cw; }
+        if (cfg.panelsPush !== false && !narrow) {
+            for (const d of document.querySelectorAll("#cnr-root .cx-drawer.open")) {
+                const left = d.classList.contains("is-left") || (!d.classList.contains("cx-docked") && d.id !== "cnr-typography-panel" && d.id !== "cnr-bili-panel");
+                const w = d.offsetWidth || 0;
+                if (cw && left === cl) continue;
+                if (left) pl = Math.max(pl, w); else pr = Math.max(pr, w);
+            }
+        }
+        const was = h.style.getPropertyValue("--cnr-pl") + "|" + h.style.getPropertyValue("--cnr-pr");
+        h.style.setProperty("--cnr-pl", pl + "px");
+        h.style.setProperty("--cnr-pr", pr + "px");
+        h.classList.toggle("cnr-pushed", pl > 0 || pr > 0);
+        if (was !== pl + "px|" + pr + "px") window.dispatchEvent(new Event("resize"));
+    }
+    window.addEventListener("resize", () => { clearTimeout(pushUpdate.t); pushUpdate.t = setTimeout(() => { if (document.documentElement.classList.contains("cnr-pushed") || document.querySelector("#cnr-root .cx-drawer.open")) pushUpdate(); }, 80); });
+    window.addEventListener("cnr-dock", () => pushUpdate());
+
+    // A side panel you can move and size: drag its title bar to the other side of the screen, drag its inner edge to make
+    // it wider or narrower (double-click the edge for the usual width). Remembered per panel. Phones keep the bottom sheet.
+    const DOCK_KEY = "cnr-drawer-dock-v1";
+    const dockAll = () => { try { return JSON.parse(GM_getValue(DOCK_KEY, "{}")) || {}; } catch { return {}; } };
+    function dockSave(id, patch) { const all = dockAll(); all[id] = { ...(all[id] || {}), ...patch }; try { GM_setValue(DOCK_KEY, JSON.stringify(all)); } catch { /* fine */ } }
+    function dockSide(panel) { return panel.classList.contains("is-left") ? "left" : "right"; }
+    function dockSetSide(panel, side) {
+        panel.classList.toggle("is-left", side === "left");
+        dockSave(panel.id, { side });
+        panel.dispatchEvent(new CustomEvent("cnr-dock", { detail: { side }, bubbles: true }));
+        window.dispatchEvent(new Event("cnr-dock"));
+    }
+    function drawerDock(panel, { side = "right", width = 460, min = 320 } = {}) {
+        const saved = dockAll()[panel.id] || {};
+        panel.classList.add("cx-docked");
+        panel.classList.toggle("is-left", (saved.side || side) === "left");
+        // The page knows the width too, so the text can move into the free space while the panel is open.
+        const setW = w => { panel.style.setProperty("--dock-w", Math.round(w) + "px"); document.documentElement.style.setProperty("--dock-" + panel.id, Math.round(w) + "px"); pushUpdate(); };
+        setW(saved.w || width);
+        const grip = el("div");
+        grip.className = "cx-dock-grip";
+        grip.title = nt("Drag to resize · double-click for the usual width", "拖曳調整寬度 · 按兩下還原");
+        grip.addEventListener("pointerdown", e => {
+            e.preventDefault();
+            grip.setPointerCapture(e.pointerId);
+            panel.classList.add("is-sizing");
+            const move = ev => setW(Math.max(min, Math.min(window.innerWidth - 24, dockSide(panel) === "left" ? ev.clientX : window.innerWidth - ev.clientX)));
+            const up = () => { panel.classList.remove("is-sizing"); grip.removeEventListener("pointermove", move); dockSave(panel.id, { w: parseInt(panel.style.getPropertyValue("--dock-w")) || 0 }); };
+            grip.addEventListener("pointermove", move);
+            grip.addEventListener("pointerup", up, { once: true });
+            grip.addEventListener("pointercancel", up, { once: true });
+        });
+        grip.addEventListener("dblclick", () => { setW(width); dockSave(panel.id, { w: 0 }); });
+        panel.append(grip);
+        // Moving: the title bar follows the pointer; let go on the other half of the screen to dock there.
+        const header = panel.querySelector(".cx-drawer-header");
+        if (header) {
+            header.classList.add("cx-dock-handle");
+            header.title = nt("Drag to the other side of the screen to move this panel", "拖到螢幕另一側即可移動此面板");
+            header.addEventListener("pointerdown", e => {
+                if (e.button !== 0 || e.target.closest("button, input, select, a") || matchMedia("(max-width: 720px)").matches) return;
+                const x0 = e.clientX;
+                let moved = false;
+                header.setPointerCapture(e.pointerId);
+                const move = ev => {
+                    const dx = ev.clientX - x0;
+                    if (!moved && Math.abs(dx) < 6) return;
+                    moved = true;
+                    panel.classList.add("is-moving");
+                    panel.style.translate = dx + "px 0";
+                    panel.classList.toggle("is-target-left", ev.clientX < window.innerWidth / 2);
+                };
+                const up = ev => {
+                    header.removeEventListener("pointermove", move);
+                    panel.style.translate = "";
+                    panel.classList.remove("is-moving", "is-target-left");
+                    if (moved) dockSetSide(panel, ev.clientX < window.innerWidth / 2 ? "left" : "right");
+                };
+                header.addEventListener("pointermove", move);
+                header.addEventListener("pointerup", up, { once: true });
+                header.addEventListener("pointercancel", up, { once: true });
+            });
+        }
         return panel;
     }
 
@@ -5149,7 +5600,9 @@
         navDirectoryLoaded = false;
         navPending = false;
         navQueries = {};
-        navCollect(document, location.href, contentsPage);
+        // A contents page is read as the full list right away (novel543's /dir page too).
+        navCollect(document, location.href, contentsPage || (/novel543\.com$/.test(here.hostname) && /\/dir\/?$/.test(here.pathname)));
+        navSaveTotal();
         registerBook();
         learnBookName();
         installLibrary(root);
@@ -5405,6 +5858,7 @@
         statusHideTimer = null;
         status.replaceChildren(el("span", uiTranslate(message)));
         status.dataset.kind = kind;
+        status.classList.toggle("pending", !!pend(message));
         if (action) {
             textButton(status, action.label, () => {
                 status.style.visibility = "hidden";
@@ -5557,8 +6011,8 @@
         const resume = st.playing && !st.paused;
         let target = sections()[position + delta];
         if (!target && delta > 0 && st.next) {
-            await loadChapter(st.next);
-            if (st.root !== root) return;
+            const loaded = await loadChapter(st.next);
+            if (st.root !== root || !loaded) return;
             target = sections()[position + 1];
         }
         if (!target) {
@@ -5783,8 +6237,9 @@
             sourceSwitch(body);
             const tts = () => !bsOn;
             bsStatusCard(body, true);
-            selectControl(body, nt("Voice", "語音"), "voice", VOICES.map(v => [v[0], `${v[1]} (${nt(v[3], v[2])})`]), { when: tts, apply: false, then: restartVoice });
-            selectControl(body, nt("Engine", "引擎"), "ttsEngine", ENGINES.map(e => [e[0], nt(e[1], e[2])]), { when: tts, apply: false, then: restartVoice });
+            selectControl(body, nt("Engine", "引擎"), "ttsEngine", ENGINES.map(e => [e[0], nt(e[1], e[2])]), { when: tts, apply: false, then: () => { restartVoice(); syncSettingsControls(); } });
+            selectControl(body, nt("Voice", "語音"), "voice", edgeVoiceChoices, { when: () => tts() && usesEdgeVoice(), apply: false, then: restartVoice });
+            selectControl(body, nt("Voice", "語音"), "browserVoice", browserVoiceChoices, { when: () => tts() && cfg.ttsEngine === "browser", apply: false, then: restartVoice });
             sliderControl(body, nt("Volume", "音量"), "volume", 0, 100, 5, "%", { when: tts, then: () => { cfg.muted = false; applySettings(); } });
             segmentControl(body, nt("Repeat each sentence", "重複每一句"), "repeatSentence",
                 [[1, nt("Off", "關閉")], [2, "2×"], [3, "3×"], [0, "∞"]], { when: tts, apply: false, then: () => { st.repeatDone = 0; syncChrome(); } });
@@ -5796,6 +6251,48 @@
         }, "cx-listen");
     }
 
+    // The chosen theme as one couplet: the last two characters of the first line glow (cinematic), the second line sits on the
+    // reading backdrop with its last two characters marked (classic). It follows the live colours, so custom colours show too.
+    function themePreview(parent) {
+        const box = el("div");
+        box.className = "cx-couplet";
+        const first = el("span"), second = el("span");
+        const head = el("span"), glow = el("span"), back = el("span"), lead = el("span"), word = el("span");
+        first.append(head, glow);
+        back.className = "cx-couplet-back";
+        back.append(lead, word);
+        second.append(back);
+        box.append(first, second);
+        parent.append(box);
+        let shown = "";
+        const refresh = () => {
+            const key = themeCouplets[cfg.themePreset] ? cfg.themePreset : (themeCouplets[cfg.lastThemePreset] ? cfg.lastThemePreset : "original");
+            const [one, two] = themeCouplets[key].map(line => convertScript(line));
+            head.textContent = one.slice(0, -2); glow.textContent = one.slice(-2);
+            lead.textContent = two.slice(0, -2); word.textContent = two.slice(-2);
+            box.style.background = cfg.background;
+            box.style.color = cfg.foreground;
+            box.style.fontSize = Math.min(24, Math.max(18, cfg.size * 0.8)) + "px";
+            glow.style.color = cfg.highlightColor;
+            glow.style.textShadow = `0 0 8px ${cfg.highlightColor}`;
+            back.style.background = relativeLuminance(cfg.background) > 0.35 ? `color-mix(in srgb, ${cfg.cursorHighlightColor} 20%, ${cfg.background})` : "rgba(5,12,25,.88)";
+            word.style.background = `color-mix(in srgb, ${cfg.classicHighlightColor} 45%, transparent)`;
+            if (shown && shown !== key && box.animate && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+                // The couplet is written out again: each line rises out of a soft blur, the second a beat after the first,
+                // and the marked characters bloom last. Only this small card moves.
+                const ease = "cubic-bezier(.2,.8,.2,1)";
+                box.animate([{ transform: "scale(.97)" }, { transform: "none" }], { duration: 420, easing: ease });
+                [first, second].forEach((line, i) => line.animate([{ opacity: 0, transform: "translateY(12px)", filter: "blur(4px)" }, { opacity: 1, transform: "none", filter: "blur(0)" }], { duration: 460, delay: 60 + i * 110, easing: ease, fill: "backwards" }));
+                [glow, word].forEach((mark, i) => mark.animate([{ opacity: 0, letterSpacing: ".35em" }, { opacity: 1, letterSpacing: "0" }], { duration: 520, delay: 280 + i * 110, easing: ease, fill: "backwards" }));
+            }
+            shown = key;
+        };
+        bind(box, refresh);
+        themeLiveHooks.push(refresh);
+        return box;
+    }
+
+    // Letter tiles: the page colour, one character of text and the accent underline.
     function themeCards(parent) {
         const cards = el("div");
         cards.className = "cx-themes";
@@ -5803,14 +6300,12 @@
         for (const [key, palette] of Object.entries(themePalettes)) {
             const b = button(cards, "", () => applyTheme(key));
             b.className = "cx-theme";
-            const sample = el("span", "天地");
-            sample.className = "cx-theme-sample";
-            sample.style.cssText = `background:${palette[0]};color:${palette[1]};--swatch:${palette[2]}`;
-            b.append(sample, el("span", themeName(key)));
-            bind(b, () => {
-                const active = cfg.themePreset === key;
-                b.setAttribute("aria-pressed", String(active));
-            });
+            const tile = el("span", "字");
+            tile.className = "cx-theme-sample cx-theme-letter";
+            tile.style.cssText = `background:${palette[0]};color:${palette[1]}`;
+            tile.append(Object.assign(el("i"), { style: `background:${palette[3]}` }));
+            b.append(tile, el("span", themeName(key)));
+            bind(b, () => b.setAttribute("aria-pressed", String(cfg.themePreset === key)));
         }
         return cards;
     }
@@ -5870,7 +6365,10 @@
                 narrow && [nt("Search in text", "搜尋內文"), "search", () => navOpen("search", true)],
                 [nt("Bookmarks", "書籤"), "bookmarks", () => navOpen("marks", true)],
                 [nt("Notes and highlights", "批註與標記"), "note", () => navOpen("annotations", true)],
-                [nt("Downloads", "下載"), "download", () => downloadsOpen(window.__cnrApp ? "audio" : "text")],
+                [nt("Downloads", "下載"), "download", () => downloadsOpen("text")],
+                [nt("Activity", "活動"), "clockface", actOpen],
+                [nt("Companion pictures", "配圖"), "image", toggleCompanion],
+                [nt("Pictures in the text", "文字中的配圖"), "image", togglePicsInText],
                 [nt("Sentence panel", "句子面板"), "expand", toggleExpanded],
                 [nt("Hands-free reading", "自動閱讀"), "scroll", () => autoScrollMenu(anchor)],
                 narrow && [nt("Settings", "設定"), "settings", () => openSettings()],
@@ -6155,7 +6653,7 @@
         if (!width || !height) return;
         const index = shownIndex(), range = chapterRange(index);
         const signature = [range?.start, range?.end, index, ui.hover, width, height, cfg.background, cfg.foreground,
-            cfg.cursorHighlightColor, cfg.orientation, ui.marksVersion, st.queue[index]?.text].join("|");
+            cfg.cursorHighlightColor, cfg.orientation, ui.marksVersion, compRibbonVersion(), st.queue[index]?.text].join("|");
         if (signature === ui.ribbonSignature) return;
         ui.ribbonSignature = signature;
         const scale = Math.min(devicePixelRatio || 1, 2);
@@ -6181,7 +6679,8 @@
             const barHeight = Math.round(height * (current ? 1 : hovered ? 0.9 : dialogue ? 0.7 : 0.42));
             ctx.globalAlpha = current || hovered ? 1 : i < index ? 0.62 : 0.24;
             ctx.fillStyle = current ? accent : ink;
-            ctx.fillRect(x, height - barHeight, Math.max(current ? 2.5 : 0.6, w), barHeight);
+            const barWidth = Math.max(current ? 2.5 : 0.6, w);
+            if (barWidth > 2) { ctx.beginPath(); ctx.roundRect(x, height - barHeight, barWidth, barHeight, Math.min(1.5, barWidth / 2)); ctx.fill(); } else ctx.fillRect(x, height - barHeight, barWidth, barHeight);
             ctx.globalAlpha = 1;
             const bookmarked = item.element.classList.contains("cnr-bookmarked");
             const noted = ui.noteElements.has(item.element);
@@ -6190,6 +6689,24 @@
                 ctx.beginPath();
                 const middle = x + w / 2;
                 ctx.moveTo(middle - 3.5, 0); ctx.lineTo(middle + 3.5, 0); ctx.lineTo(middle, 5.5); ctx.fill();
+            }
+            const picture = cfg.companionRibbon === false ? "" : compRibbonKind(item.element);
+            if (picture) {
+                // Comic pictures sit in a lane above the bars as small pins in the reader's ink colour: a filled tab where a picture is
+                // placed, an outlined tab where one is suggested, a dot for a link (ringed when it was matched automatically).
+                const middle = x + w / 2 + (bookmarked ? 8 : 0);
+                ctx.save();
+                ctx.fillStyle = ctx.strokeStyle = ink;
+                ctx.globalAlpha = 0.3; ctx.fillRect(middle - 0.5, 6, 1, 5);
+                ctx.globalAlpha = 0.92; ctx.lineWidth = 1.1;
+                if (picture === "pic" || picture === "sug") {
+                    ctx.beginPath(); ctx.roundRect(middle - 3.5, 0.75, 7, 5, 1.5);
+                    if (picture === "pic") ctx.fill(); else ctx.stroke();
+                } else {
+                    ctx.beginPath(); ctx.arc(middle, 3.2, 2.1, 0, Math.PI * 2);
+                    if (picture === "link") ctx.fill(); else ctx.stroke();
+                }
+                ctx.restore();
             }
             if (noted) {
                 ctx.fillStyle = annotationPalette[0];
@@ -6209,7 +6726,8 @@
             if (index < 0 || !range) return;
             ui.hover = index;
             tip.hidden = false;
-            tip.replaceChildren(el("small", `${index - range.start + 1} / ${range.end - range.start + 1}`), el("span", st.queue[index].text));
+            const picture = cfg.companionRibbon === false ? "" : compRibbonKind(st.queue[index].element);
+            tip.replaceChildren(el("small", `${index - range.start + 1} / ${range.end - range.start + 1}` + (picture ? " · " + compRibbonLabel(picture) : "")), el("span", st.queue[index].text));
             const box = canvas.getBoundingClientRect(), half = tip.offsetWidth / 2;
             tip.style.left = clampNumber(clientX - box.left, half - 40, box.width - half + 40) + "px";
             drawRibbon();
@@ -6262,6 +6780,7 @@
         }
         if (playing && auto.on) stopAutoScroll();
         if (playing) stopSnippet();
+        if (typeof narrDot === "function") narrDot();
         syncChrome();
         syncMediaSession();
         syncWakeLock();
@@ -6282,6 +6801,7 @@
         refs.mini.hidden = !(hidden && (isNarrating() || auto.on) && !layerOpen());
         refs.miniBack.hidden = !(hidden && away && !layerOpen());
 
+        refs.title.classList.toggle("pending", !st.queue.length);
         if (!st.queue.length) refs.title.textContent = nt("Loading chapter…", "章節載入中…");
         refs.position.textContent = range ? `${index - range.start + 1} / ${range.end - range.start + 1}` : "";
         bsRefreshSource();
@@ -6401,6 +6921,18 @@
             const popover = st.root?.querySelector(".cx-popover");
             if (popover && !popover.contains(event.target) && !ui.popoverAnchor?.contains(event.target)) closePopover();
         }, true);
+        // Tapping outside a panel, drawer or search box closes it and does nothing else.
+        listen(document, "pointerdown", event => {
+            const r = st.root;
+            if (!r || !(event.target instanceof Element)) return;
+            const layers = [...r.querySelectorAll("#cx-command,#cx-help,#cnr-navigation.open,#cnr-typography-panel.open,#cnr-downloads.open")];
+            if (!layers.length || layers.some(l => l.contains(event.target))) return;
+            if (event.target.closest("#cnr-controls-layer,#cnr-player-dock,.cx-popover,.cx-ui,#cx-mini,#cx-mini-back,#cnr-bili-panel,#cnr-dictionary-popup,.cnr-selection-actions,#cnr-status,#cnr-page-nav,button,a,input,select,textarea")) return;
+            closeLayers();
+            const swallow = e => { e.stopImmediatePropagation(); e.preventDefault(); };
+            for (const type of ["pointerup", "mouseup", "click"]) window.addEventListener(type, swallow, { capture: true, once: true });
+            setTimeout(() => { for (const type of ["pointerup", "mouseup", "click"]) window.removeEventListener(type, swallow, true); }, 700);
+        }, true);
         listen(root, "pointermove", event => {
             if (event.pointerType !== "mouse") return;
             // The corner that holds the floating buttons must not summon the bar over them.
@@ -6428,6 +6960,7 @@
 
     const PROGRESS_KEY = "cnr-progress-v1";
     const STATS_KEY = "cnr-stats-v1";
+    const TOTALS_KEY = "cnr-totals-v2"; // how many chapters a book has, saved only when its whole contents list was read and had no gaps: { book: count }. (v1 also kept counts from partial lists, so it is ignored.)
     const CHAPTERS_KEY = "cnr-chapters-v1"; // every chapter opened: { "book|url": { book, url, line, quote, title, name, percent, time } }
 
     // ---------- Reading position and history ----------
@@ -6775,7 +7308,7 @@
         const utterance = new SpeechSynthesisUtterance(cleanTTSText(text));
         const preferred = cfg.voice.startsWith("zh-TW") ? "zh-TW" : "zh-CN";
         const voices = window.speechSynthesis.getVoices();
-        utterance.voice = voices.find(v => v.lang === preferred) || voices.find(v => /^zh/i.test(v.lang)) || null;
+        utterance.voice = (cfg.browserVoice && voices.find(v => v.voiceURI === cfg.browserVoice)) || voices.find(v => v.lang === preferred) || voices.find(v => /^zh/i.test(v.lang)) || null;
         utterance.lang = utterance.voice?.lang || preferred;
         utterance.rate = clampNumber(Number(cfg.speed) || 1, SPEED_MIN, SPEED_MAX);
         utterance.volume = effectiveVolume();
@@ -6787,7 +7320,7 @@
     function commandList() {
         const settings = [
             ["appearance", nt("Appearance", "外觀")], ["reading", nt("Reading", "閱讀")], ["audio", nt("Listening", "聆聽")],
-            ["background", nt("Background", "背景")], ["keyboard", nt("Keyboard", "鍵盤快捷鍵")], ["general", nt("General", "一般")]
+            ["background", nt("Background", "背景")], ...(window.__cnrStandalone ? [] : [["pictures", nt("Pictures", "配圖")]]), ["keyboard", nt("Keyboard", "鍵盤快捷鍵")], ["general", nt("General", "一般")]
         ];
         const actions = shortcutDefinitions
             .filter(([id]) => !["close", "command"].includes(id))
@@ -6805,7 +7338,8 @@
             { label: nt("Traditional characters", "繁體字"), run: () => setSetting("scriptConvert", "traditional", { apply: false, then: refreshScript }) },
             { label: nt("Original characters", "原文字形"), run: () => setSetting("scriptConvert", "off", { apply: false, then: refreshScript }) },
             { label: nt("Reading history", "閱讀紀錄"), run: () => navOpen("recent", true) },
-            { label: nt("Downloads for offline use", "離線下載"), run: () => downloadsOpen(window.__cnrApp ? "audio" : "text") },
+            { label: nt("Downloads for offline use", "離線下載"), run: () => downloadsOpen("text") },
+            ...(window.__cnrStandalone ? [] : compCommands()),
             { label: nt("Close reader", "關閉閱讀器"), run: closeReader }
         ];
     }
@@ -6845,7 +7379,10 @@
                 matches.push(...chapters, {
                     label: nt(`Search the text for “${input.value.trim()}”`, `在內文搜尋「${input.value.trim()}」`),
                     run: () => { navOpen("search", true); findInText(input.value.trim()); }
-                });
+                }, ...(window.__cnrStandalone ? [] : [{
+                    label: nt(`Search the comic pictures for “${input.value.trim()}”`, `在漫畫圖片文字中搜尋「${input.value.trim()}」`),
+                    run: () => compSearchOpen(input.value.trim())
+                }]));
             }
             active = 0;
             list.replaceChildren();
@@ -6893,12 +7430,17 @@
         const body = el("div");
         body.className = "cx-help-body";
         const keys = el("dl");
-        for (const [id, label, , zh] of shortcutDefinitions) {
-            const bound = bindingsFor(id);
-            if (!bound.length) continue;
-            const term = el("dt");
-            for (const key of bound) term.append(el("kbd", prettyKey(key)));
-            keys.append(term, el("dd", nt(label, zh || uiTranslate(label))));
+        for (const [groupTitle, defs] of shortcutsGrouped()) {
+            const shown = defs.filter(([id]) => bindingsFor(id).length);
+            if (!shown.length) continue;
+            const heading = el("dt", groupTitle);
+            heading.className = "cx-help-group";
+            keys.append(heading);
+            for (const [id, label, , zh] of shown) {
+                const term = el("dt");
+                bindingsFor(id).forEach((key, n) => { if (n) term.append(el("span", nt("or", "或"))); term.append(el("kbd", prettyKey(key))); });
+                keys.append(term, el("dd", nt(label, zh || uiTranslate(label))));
+            }
         }
         const gestures = el("dl");
         for (const [gesture, result] of [
@@ -6964,7 +7506,8 @@
     function themeName(key) {
         const names = {
             original: ["Original", "原版"], paper: ["Paper", "紙白"], amber: ["Amber", "琥珀"], nord: ["Nord", "北境"],
-            jade: ["Jade", "青玉"], lavender: ["Lavender", "薰衣草"], sepia: ["Dark Sepia", "深棕"], custom: ["Custom", "自訂"]
+            jade: ["Jade", "青玉"], lavender: ["Lavender", "薰衣草"], sepia: ["Dark Sepia", "深棕"], custom: ["Custom", "自訂"],
+            solarlight: ["Solarized Light", "日光淺色"], solarized: ["Solarized", "日光深色"], gruvbox: ["Gruvbox", "復古暖棕"]
         };
         return nt(...(names[key] || [key, key]));
     }
@@ -7042,8 +7585,8 @@
             next[k] = v;
         }
         if (Number.isFinite(Number(incoming.speed))) next.speed = clampNumber(Number(incoming.speed), SPEED_MIN, SPEED_MAX);
-        for (const k of ["manualFonts"]) {
-            if (incoming[k] !== undefined) next[k] = incoming[k];
+        if (Array.isArray(incoming.manualFonts)) {
+            next.manualFonts = incoming.manualFonts.filter(font => typeof font === "string" && font.trim());
         }
         return next;
     }
@@ -7157,7 +7700,9 @@
         parent.append(note, list);
         function render() {
             list.replaceChildren();
-            for (const [id, label, original, zh] of shortcutDefinitions) {
+            for (const [groupTitle, defs] of shortcutsGrouped()) {
+            list.append(el("h4", groupTitle));
+            for (const [id, label, original, zh] of defs) {
                 const row = el("div");
                 row.className = "cnr-keyrow";
                 const name = nt(label, zh || uiTranslate(label));
@@ -7188,13 +7733,19 @@
                 }, "mini");
                 list.append(row);
             }
+            }
         }
         textButton(parent, nt("Reset all shortcuts", "重設所有快捷鍵"), () => { cfg.shortcutBindings = {}; save(); render(); });
         render();
     }
 
     function installSettings(root) {
+        try { window.speechSynthesis?.addEventListener?.("voiceschanged", () => syncSettingsControls()); } catch { }
         const panel = drawer("cnr-typography-panel", nt("Settings", "設定"));
+        drawerDock(panel, { side: "right", width: 600, min: 400 });
+        // The side chosen in Settings > General wins; dragging the title bar to the other side updates that choice.
+        panel.classList.toggle("is-left", cfg.settingsSide === "left");
+        panel.addEventListener("cnr-dock", e => { if (e.target === panel && cfg.settingsSide !== e.detail.side) setSetting("settingsSide", e.detail.side, { apply: false }); });
         const search = el("input");
         search.type = "search";
         search.placeholder = nt("Search settings…", "搜尋設定…");
@@ -7286,6 +7837,7 @@
         };
         const group = settingsGroup, toggle = toggleControl, slider = sliderControl,
             seg = segmentControl, pick = selectControl, colour = colorControl;
+        const online = () => !window.__cnrStandalone; // the offline app leaves out what needs the internet or a local server
         const paged = () => cfg.navigation === "paginated";
         const continuous = () => !paged();
         const vertical = () => cfg.orientation === "vertical";
@@ -7298,6 +7850,7 @@
         // ----- Appearance -----
         let p = page("appearance", nt("Appearance", "外觀"), "palette");
         let g = group(p, nt("Theme", "主題"));
+        themePreview(g);
         themeCards(g);
         seg(g, nt("Panel style", "面板樣式"), "panelStyle", panelChoices(), { help: nt("Translucent panels let the page and background show through.", "半透明面板可透出內文與背景。") });
         slider(g, nt("Panel opacity", "面板不透明度"), "glassOpacity", 35, 90, 1, "%", { when: () => cfg.panelStyle !== "solid" });
@@ -7313,9 +7866,6 @@
 
         g = group(p, nt("Typography", "字型排版"), { reset: true });
         pick(g, nt("Chinese font", "中文字型"), "font", fontChoices());
-        const preview = el("div", "天地不仁，以萬物為芻狗。");
-        preview.className = "cx-row cnr-font-preview";
-        g.append(preview);
         actionBar(g, [[nt("Load installed fonts", "載入已安裝字型"), () => loadSystemFonts()], [nt("Add font by name", "輸入字型名稱"), addCustomFont]]);
         slider(g, nt("Font size", "字體大小"), "size", 14, 56, 1, "px");
         slider(g, nt("Character spacing", "字距"), "letterSpacing", -2, 8, 0.5, "px");
@@ -7409,37 +7959,43 @@
         sourceSwitch(g);
         bsStatusCard(g, true);
         g = group(p, nt("Voice", "語音"), { when: tts, reset: true });
-        pick(g, nt("Engine", "引擎"), "ttsEngine", ENGINES.map(e => [e[0], nt(e[1], e[2])]), { apply: false, then: restartVoice });
-        pick(g, nt("Voice", "語音"), "voice", VOICES.map(v => [v[0], `${v[1]} (${nt(v[3], v[2])})`]), { apply: false, then: restartVoice });
+        pick(g, nt("Engine", "引擎"), "ttsEngine", ENGINES.map(e => [e[0], nt(e[1], e[2])]), { apply: false, then: () => { restartVoice(); syncSettingsControls(); } });
+        pick(g, nt("Voice", "語音"), "voice", edgeVoiceChoices, { apply: false, then: restartVoice, when: usesEdgeVoice });
+        pick(g, nt("Voice", "語音"), "browserVoice", browserVoiceChoices, { apply: false, then: restartVoice, when: () => cfg.ttsEngine === "browser" });
+        noteText(g, nt("MeloTTS uses its own voice.", "MeloTTS 使用自己的語音。"), { when: () => cfg.ttsEngine === "melo" });
         slider(g, nt("Speed", "速度"), "speed", SPEED_MIN, SPEED_MAX, 0.05, "×");
         slider(g, nt("Volume", "音量"), "volume", 0, 100, 5, "%", { then: () => { cfg.muted = false; applySettings(); } });
         slider(g, nt("Gap between sentences", "句間停頓"), "gap", 0, 1500, 50, "ms");
         seg(g, nt("Repeat each sentence", "重複每一句"), "repeatSentence", [[1, nt("Off", "關閉")], [2, "2×"], [3, "3×"], [0, "∞"]], { apply: false, then: () => { st.repeatDone = 0; syncChrome(); } });
         seg(g, nt("Highlight", "標記"), "highlightMode", [["sentence", nt("Sentence", "句子")], ["word", nt("Word / phrase", "詞語")], ["character", nt("Character", "字元")]]);
-        pick(g, nt("Highlight style", "標記樣式"), "highlightStyle", [["borderless", nt("Borderless", "無邊框")], ["original", nt("Compact", "緊湊")]], { when: classic });
         g = group(p, nt("Sentences", "句子"));
         pick(g, nt("Play from a sentence", "從某句開始播放"), "sentenceClick", [["play", nt("Click it", "單擊")], ["double", nt("Double-click it", "雙擊")], ["off", nt("Never on click", "點擊不播放")]]);
         pick(g, nt("Sentence grouping", "分句方式"), "grouping", [["normal", nt("Normal", "一般")], ["dialogue", nt("Dialogue-aware", "對話感知")], ["paragraph", nt("Paragraph", "段落")]], { apply: false, then: () => { applySettings(); changeGrouping(); } });
-        g = group(p, nt("Matching the video", "影片匹配"), { when: () => bsOn, collapsed: true, reset: true, resetKeys: ["biliReorder", "biliPinyin", "biliGranularity"] });
+        g = group(p, nt("Matching the video", "影片匹配"), { when: () => bsOn, collapsed: true, reset: true, resetKeys: ["biliReorder", "biliPinyin", "biliGranularity", "biliStart"] });
         bsMatchingControls(g);
 
         // ----- Background -----
         p = page("background", nt("Background", "背景"), "image");
         g = group(p, nt("Background", "背景"), { reset: true });
         actionBar(g, [[nt("Choose image", "選擇圖片"), chooseBackgroundImage], [nt("Reset background", "重設背景"), resetBackground]]);
-        pick(g, nt("Overlay", "遮罩"), "overlayMode", [["none", nt("No overlay", "無遮罩")], ["full", nt("Darken entire background", "整體調暗")], ["panel", nt("Dark panel behind text", "文字後深色面板")]]);
-        slider(g, nt("Overlay darkness", "遮罩深度"), "overlayOpacity", 0, 95, 5, "%", { when: () => cfg.overlayMode !== "none" });
-        slider(g, nt("Background blur", "背景模糊"), "overlayBlur", 0, 20, 1, "px", { when: () => cfg.overlayMode !== "none" });
-        g = group(p, nt("AI chapter backgrounds", "AI 章節背景"));
+        // One control for everything drawn between the picture and the text.
+        const behind = pick(g, nt("Behind the text", "文字後方"), "overlayMode", () => [["none", nt("None", "無")], ["full", nt("Whole screen", "整個畫面")], paged() ? ["page", nt("Each page", "每一頁")] : ["panel", nt("Text area", "文字區")]], {
+            help: nt("Darkens the picture. In page reading the panel follows each page.", "調暗背景圖片。分頁閱讀時，面板會跟著每一頁。"),
+            read: () => paged() ? (cfg.overlayMode === "panel" ? "page" : cfg.overlayMode) : (cfg.overlayMode === "page" ? "panel" : cfg.overlayMode)
+        });
+        // Scrolling has a text area; page reading has pages. Never both.
+        slider(g, nt("Darkness", "深度"), "overlayOpacity", 0, 95, 5, "%", { when: () => cfg.overlayMode !== "none" });
+        slider(g, nt("Blur", "模糊"), "overlayBlur", 0, 20, 1, "px", { when: () => cfg.overlayMode !== "none" });
+        g = group(p, nt("AI chapter backgrounds", "AI 章節背景"), { when: online });
         toggle(g, nt("Automatic AI backgrounds", "自動 AI 背景"), "aiBackground", { apply: false, then: () => { cfg.aiBackground ? aiStart() : aiStop(); syncSettingsControls(); }, help: nt("Needs the local image server.", "需要本機圖片伺服器。") });
         aiStatus = noteText(g, cfg.aiBackground ? nt("Waiting for chapter…", "等待章節…") : nt("Disabled", "已停用"), { when: () => cfg.aiBackground });
         actionBar(g, [[nt("Retry background", "重試背景"), () => { if (cfg.aiBackground) { aiSignature = ""; aiSeq++; aiTick(); } }]], { when: () => cfg.aiBackground });
         toggle(g, nt("Pre-generate the next chapter's background", "預先生成下一章背景"), "aiPrefetch", { apply: false, then: () => { aiSignature = ""; }, when: () => cfg.aiBackground });
         toggle(g, nt("Slow zoom while reading", "閱讀時緩慢縮放"), "cinematicZoom", { when: () => cfg.aiBackground && continuous() });
         slider(g, nt("Maximum zoom", "最大縮放"), "zoomIntensity", 0, 50, 1, "%", { when: () => cfg.aiBackground && continuous() && cfg.cinematicZoom });
-        g = group(p, nt("Passage visualization", "段落視覺化"));
+        g = group(p, nt("Passage visualization", "段落視覺化"), { when: online });
         pick(g, nt("Image aspect ratio", "圖片長寬比"), "passageRatio", [["auto", nt("Automatic", "自動")], ["16:9", "16:9"], ["4:3", "4:3"], ["1:1", "1:1"], ["9:16", "9:16"]]);
-        addImageSettings(p);
+        if (online()) addImageSettings(p);
 
         // ----- Keyboard -----
         p = page("keyboard", nt("Keyboard", "鍵盤"), "keyboard");
@@ -7448,10 +8004,42 @@
         actionBar(g, [[nt("View shortcuts and gestures", "查看快捷鍵與手勢"), openHelp]]);
         buildShortcutEditor(g);
 
+        // ----- Pictures -----
+        if (online()) {
+            p = page("pictures", nt("Pictures", "配圖"), "gallery");
+            g = group(p, nt("Comic pictures", "漫畫配圖"));
+            noteText(g, nt("A comic can be shown beside the text, or its scenes placed inside the novel. It needs the launcher running on this computer (see the launcher's README).", "漫畫可並排顯示，或把場景放進小說文字中。需要在本機執行啟動程式（見啟動程式的說明）。"));
+            seg(g, nt("Show the comic", "漫畫顯示方式"), "companionMode", [["follow", nt("Beside the text", "並排")], ["inline", nt("In the text", "嵌入文字")]], { apply: false, then: () => compModeChanged() });
+            actionBar(g, [[nt("Open the pictures panel", "開啟配圖面板"), () => { if (!comp.box) toggleCompanion(); }], [nt("Search the comic text", "搜尋漫畫文字"), () => compSearchOpen("")]]);
+            g = group(p, nt("Pictures in the text", "文字中的配圖"), { reset: true, resetLabel: nt("Reset", "重設"), resetKeys: ["companionPics", "companionStack", "companionNear", "companionAutoLink", "companionLoadAhead", "companionSide", "comicAhead", "companionMatchAhead", "picScale", "companionPicWidth", "companionPicHeight"], onReset: () => { try { compSize(); compPicsRender(true); } catch { /* closed */ } } });
+            toggle(g, nt("Show pictures in the text", "在文字中顯示配圖"), "companionPics", { apply: false, then: () => compPicsRender(true) });
+            toggle(g, nt("Pictures after one paragraph in a swipe row", "同段多張圖片以橫向滑動顯示"), "companionStack", { apply: false, then: () => compPicsRender(true) });
+            toggle(g, nt("Also group pictures of neighbouring short paragraphs", "相鄰短段落的圖片一併分組"), "companionNear", { apply: false, then: () => compPicsRender(true), help: nt("Pictures from one comic chapter that fall in short paragraphs next to each other, and pictures crowded at the end of a chapter, share one swipe row.", "同一漫畫章節中、落在相鄰短段落的圖片，以及擠在章末的圖片，會合成一列滑動顯示。") });
+            toggle(g, nt("Link automatically when nothing is linked yet", "尚無連結時自動連結"), "companionAutoLink", { apply: false });
+            slider(g, nt("Novel chapters loaded ahead for matching", "為比對預先載入的小說章節數"), "companionLoadAhead", 0, 5, 1, "", { apply: false, help: nt("While the comic panel is open, this many of the next novel chapters are loaded so the comic can be matched with them.", "漫畫面板開啟時，會預先載入這麼多章後續小說，讓漫畫能與其比對。") });
+            seg(g, nt("Comic panel side", "漫畫面板位置"), "companionSide", [["left", nt("Left", "左")], ["right", nt("Right", "右")]], { apply: false, then: () => { try { compSize(); } catch { /* closed */ } window.dispatchEvent(new Event("resize")); } });
+            slider(g, nt("Comic chapters downloaded ahead", "預先下載的漫畫章節數"), "comicAhead", 0, 10, 1, "", { apply: false, help: nt("For a book whose comic is set in Downloads → This book → Comic, the comic chapter in use and this many after it are downloaded from 包子漫畫 while you read. 0 turns it off.", "已在「下載 → 本書 → 漫畫」設定漫畫的書，閱讀時會從包子漫畫預先下載目前及之後這麼多章。0 為關閉。") });
+            slider(g, nt("Comic chapters matched ahead", "預先比對的漫畫章節數"), "companionMatchAhead", 0, 10, 1, "", { apply: false, help: nt("While the comic panel is open, the comic chapter in use and this many after it are read, cut into scenes and matched with the novel in the background (downloading the novel text they need). 0 turns it off; \"Match every comic chapter\" in the panel does them all.", "漫畫面板開啟時，會在背景讀取、切分並比對目前的漫畫章節及之後這麼多章（需要時下載小說文字）。0 為關閉；面板中的「比對所有漫畫章節」會比對全部。") });
+            toggle(g, nt("Read the next comic chapters ahead", "預先讀取後續漫畫章節"), "companionPrefetch", { apply: false, help: nt("While you read, the launcher reads the text of the next comic chapters, so they are ready when you get there.", "閱讀時，啟動程式會預先讀取後續漫畫章節的文字。") });
+            slider(g, nt("Picture size", "圖片大小"), "picScale", 40, 160, 5, "%", { apply: false, then: () => { compApplyPicVars(); try { compApplyLayout(); compPicsRender(true); } catch { /* closed */ } }, help: nt("Makes every picture bigger or smaller in step. Picture width and Tallest picture below are limits on top of this.", "同步放大或縮小所有圖片。下方的圖片寬度與最大高度是在此之上的上限。") });
+            slider(g, nt("Picture width", "圖片寬度"), "companionPicWidth", 25, 100, 5, "%", { apply: false, then: () => compApplyPicVars(), help: nt("Limit, as a share of the text column (between columns and vertical text). Beside the text, the width is set under Layout.", "上限，佔文字欄寬的比例（用於欄間與直排）。並排時的寬度在「版面」中設定。"), then: () => { compApplyPicVars(); try { compPicsRender(true); } catch { /* closed */ } } });
+            slider(g, nt("Tallest picture", "圖片最大高度"), "companionPicHeight", 25, 100, 5, "%", { apply: false, then: () => compApplyPicVars(), help: nt("Limit, as a share of the screen height.", "上限，佔螢幕高度的比例。"), then: () => { compApplyPicVars(); try { compPicsRender(true); } catch { /* closed */ } } });
+            toggle(g, nt("Mark pictures and links on the reading bar", "在閱讀列上標示配圖與連結"), "companionRibbon", { apply: false, then: () => { ui.marksVersion++; drawRibbon(); } });
+            g = group(p, nt("Layout", "版面"));
+            noteText(g, nt("Changes show at once on the pictures in the text, so keep this panel on the side and look.", "變更會立即套用到文字中的圖片，可把此面板放在一側邊看邊調。"));
+            compLayoutControls(g, pick, seg, slider);
+            g = group(p, nt("Motion", "動態效果"), { reset: true, resetLabel: nt("Reset", "重設"), resetKeys: ["picArrive", "picChapterMotion", "picFoundMotion"], onReset: () => { compApplyMotion(); } });
+            compMotionControls(g, pick, actionBar);
+        }
+
         // ----- General -----
         p = page("general", nt("General", "一般"), "sliders");
         g = group(p, nt("Language", "語言"));
         seg(g, nt("Interface language", "介面語言"), "uiLanguage", [["en", "English"], ["zh", "繁體中文"]], { apply: false, then: () => navLabels() });
+
+        g = group(p, nt("Panels", "面板"), { reset: true, resetLabel: nt("Reset", "重設"), resetKeys: ["settingsSide", "panelsPush"], onReset: () => { const all = dockAll(); if (all["cnr-typography-panel"]) { delete all["cnr-typography-panel"].side; try { GM_setValue(DOCK_KEY, JSON.stringify(all)); } catch { /* fine */ } } pushUpdate(); } });
+        seg(g, nt("Settings panel side", "設定面板位置"), "settingsSide", [["left", nt("Left", "左")], ["right", nt("Right", "右")]], { apply: false, then: () => { const d = document.getElementById("cnr-typography-panel"); if (d) dockSetSide(d, cfg.settingsSide === "left" ? "left" : "right"); } });
+        toggle(g, nt("Move the text aside for panels", "開啟面板時推開文字"), "panelsPush", { apply: false, then: () => pushUpdate(), help: nt("When a panel opens beside the text, the text slides into the free room instead of being covered. Needs a window wider than 1000 px. The comic panel always does this.", "面板在文字旁開啟時，文字會移到剩餘空間而不被遮住。視窗需寬於 1000 px。漫畫面板一律如此。") });
 
         g = group(p, nt("This device", "此裝置"));
         const kinds = { phone: nt("Phone", "手機"), tablet: nt("Tablet", "平板"), desktop: nt("Computer", "電腦") };
@@ -7460,8 +8048,8 @@
 
         const dict = { then: () => dictionary.dismiss() };
         const enabled = () => cfg.dictionaryEnabled;
-        g = group(p, nt("Dictionary", "字典"));
-        toggle(g, nt("Enable dictionary", "啟用字典"), "dictionaryEnabled", dict);
+        g = group(p, online() ? nt("Dictionary", "字典") : nt("Selection", "選取"));
+        toggle(g, nt("Enable dictionary", "啟用字典"), "dictionaryEnabled", { ...dict, when: online });
         toggle(g, nt("Alt + click lookup", "Alt + 點擊查詢"), "dictionaryAlt", { ...dict, when: enabled });
         toggle(g, nt("Lookup button on selection", "選取時顯示查詢"), "dictionarySelection", { ...dict, when: enabled });
         seg(g, nt("Selection toolbar", "選取工具列"), "selectionToolbar", [["icons", nt("Icons", "圖示")], ["labels", nt("Icons and names", "圖示與名稱")]], { help: nt("The row of actions that appears when you select text.", "選取文字時出現的操作列。") });
@@ -7493,6 +8081,44 @@
             applyContentFilters();
             setStatus("Text filters applied to loaded chapters");
         }, "primary"]]);
+
+        // Filters belong to the website they were typed on, so every book there shares them. A profile carries a set of rules
+        // to other websites, which usually repeat the same notices.
+        {
+            const FILTER_PROFILES = "cnr-filter-profiles-v1";
+            const profiles = () => readStore(FILTER_PROFILES, {}) || {};
+            noteText(g, nt("Filters apply to every book on " + location.hostname + ". Save them as a profile to use the same rules on another website.", "過濾規則適用於 " + location.hostname + " 的所有書籍。存成設定檔後，可在其他網站使用相同規則。"));
+            const row = el("div");
+            row.className = "cx-row cx-stack";
+            const pick = el("select");
+            pick.className = "cx-select";
+            const nameBox = el("input");
+            nameBox.type = "text"; nameBox.id = "cx-filter-profile-name"; nameBox.className = "cx-input";
+            nameBox.placeholder = nt("Profile name", "設定檔名稱");
+            const refresh = (choose) => {
+                pick.textContent = "";
+                const none = el("option", nt("Saved profiles", "已儲存的設定檔")); none.value = ""; pick.append(none);
+                for (const name of Object.keys(profiles()).sort()) { const o = el("option", name); o.value = name; pick.append(o); }
+                pick.value = choose || "";
+            };
+            refresh();
+            pick.addEventListener("change", () => { if (pick.value) nameBox.value = pick.value; });
+            row.append(el("span", nt("Profiles", "設定檔")), Object.assign(el("small", nt("Shared by every website you use this script on.", "所有使用本腳本的網站共用。")), { className: "cx-help-text" }), pick, nameBox);
+            g.append(row);
+            const need = () => { const name = pick.value; if (!name || !profiles()[name]) { setStatus(nt("Choose a saved profile first", "請先選擇設定檔")); return null; } return profiles()[name]; };
+            actionBar(g, [
+                [nt("Save these rules", "儲存目前規則"), () => {
+                    const name = nameBox.value.trim();
+                    if (!name) { setStatus(nt("Name the profile first", "請先為設定檔命名")); return; }
+                    const all = profiles(); all[name] = { remove: remove.value, replace: replace.value };
+                    writeStore(FILTER_PROFILES, all); refresh(name);
+                    setStatus(nt("Profile saved: " + name, "已儲存設定檔：" + name));
+                }],
+                [nt("Use it here", "套用到此處"), () => { const f = need(); if (!f) return; remove.value = f.remove || ""; replace.value = f.replace || ""; setStatus(nt("Loaded into the boxes. Press Apply text filters.", "已載入，請按「套用過濾」")); }],
+                [nt("Add it here", "合併到此處"), () => { const f = need(); if (!f) return; const join = (a, b) => [...new Set((a + "\n" + b).split(/\r?\n/).map(x => x.trim()).filter(Boolean))].join("\n"); remove.value = join(remove.value, f.remove || ""); replace.value = join(replace.value, f.replace || ""); setStatus(nt("Added to the boxes. Press Apply text filters.", "已合併，請按「套用過濾」")); }],
+                [nt("Delete profile", "刪除設定檔"), () => { if (!need()) return; const all = profiles(); delete all[pick.value]; writeStore(FILTER_PROFILES, all); refresh(); setStatus(nt("Profile deleted", "已刪除設定檔")); }, "danger"],
+            ]);
+        }
 
         g = group(p, nt("Your data", "資料管理"));
         noteText(g, nt("A backup holds settings, bookmarks, notes, history and reading time.", "備份包含設定、書籤、批註、紀錄與閱讀時間。"));
@@ -7700,6 +8326,7 @@
       #cnr-root #cnr-spread-seam {position:fixed;left:50%;top:48px;bottom:48px;width:1px;transform:translateX(-50%);background:currentColor;opacity:.13;pointer-events:none;z-index:2;}
       #cnr-root #cnr-spread-seam[hidden] {display:none!important;}
       #cnr-root #cnr-page-nav[hidden], #cnr-root:not([data-page-arrangement="spread"]) .cnr-spread-only {display:none!important;}
+        #cnr-root[data-text-layout="classic"]:is([data-highlight-style="soft"],[data-highlight-style="borderless"]) #cnr-content .cnr-sentence {
             padding-inline: .16em;
             padding-block: .09em;
             border-radius: .16em;
@@ -8063,6 +8690,34 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
 #cnr-root #cnr-navigation, #cnr-root #cnr-downloads { left: 0; width: min(400px, 100%); border-right-width: 1px; transform: translateX(-103%); }
 #cnr-root #cnr-typography-panel { right: 0; width: min(520px, 100%); border-left-width: 1px; transform: translateX(103%); }
 #cnr-root #cnr-navigation.open, #cnr-root #cnr-downloads.open, #cnr-root #cnr-typography-panel.open { transform: none; }
+@media (min-width: 721px) {
+    #cnr-root #cnr-typography-panel.cx-docked, #cnr-root #cnr-activity.cx-docked { left: auto; right: 0; width: clamp(320px, var(--dock-w, 460px), calc(100vw - 24px)); border-width: 0 0 0 1px; transform: translateX(103%); }
+    #cnr-root #cnr-typography-panel.cx-docked.is-left, #cnr-root #cnr-activity.cx-docked.is-left { left: 0; right: auto; border-width: 0 1px 0 0; transform: translateX(-103%); }
+    #cnr-root #cnr-typography-panel.cx-docked.open, #cnr-root #cnr-activity.cx-docked.open { transform: none; }
+    #cnr-root .cx-drawer.is-sizing, #cnr-root .cx-drawer.is-moving { transition: none; user-select: none; }
+    #cnr-root .cx-drawer.is-moving { opacity: .92; box-shadow: 0 18px 60px rgba(0,0,0,.5); }
+    #cnr-root .cx-drawer.is-moving::after { content: ""; position: fixed; pointer-events: none; }
+    #cnr-root .cx-dock-handle { cursor: grab; touch-action: none; }
+    #cnr-root .cx-drawer.is-moving .cx-dock-handle { cursor: grabbing; }
+}
+/* Panels that open beside the text move it aside instead of covering it. --cnr-pl / --cnr-pr are the widths taken on each
+   side (comic panel and open drawers); the script sets them and the .cnr-pushed class. */
+html.cnr-pushed body { margin-left: var(--cnr-pl, 0px) !important; margin-right: var(--cnr-pr, 0px) !important; transition: margin .2s ease; }
+html.cnr-pushed #cnr-root[data-navigation="paginated"] { --cc-side: max(32px, min(var(--page-margin), (100vw - var(--cnr-pl, 0px) - var(--cnr-pr, 0px) - var(--width)) / 2)); }
+html.cnr-pushed #cnr-root[data-navigation="paginated"] #cnr-content { left: calc(var(--cc-side) + var(--cnr-pl, 0px)) !important; right: calc(var(--cc-side) + var(--cnr-pr, 0px)) !important; }
+html.cnr-pushed #cnr-root[data-navigation="paginated"][data-orientation="horizontal"][data-page-arrangement="spread"] #cnr-content { left: calc(var(--page-margin) + var(--cnr-pl, 0px)) !important; right: calc(var(--page-margin) + var(--cnr-pr, 0px)) !important; }
+html.cnr-pushed #cnr-root[data-navigation="paginated"][data-overlay="panel"]::before { inset: 0 calc(var(--page-panel-right, 40px) + var(--cnr-pr, 0px)) 0 calc(var(--page-panel-left, 40px) + var(--cnr-pl, 0px)); }
+html.cnr-pushed #cnr-root #cnr-controls-layer, html.cnr-pushed #cnr-root #cnr-chapter-meter { left: var(--cnr-pl, 0px); right: var(--cnr-pr, 0px); }
+html.cnr-pushed #cnr-root #cnr-spread-seam { left:calc((100% + var(--cnr-pl) - var(--cnr-pr))/2); }
+html.cnr-pushed #cnr-root :is(#cnr-status, #cnr-page-nav), html.cnr-pushed #cc-waitpill { left: calc(var(--cnr-pl, 0px) + (100vw - var(--cnr-pl, 0px) - var(--cnr-pr, 0px)) / 2) !important; }
+html.cnr-pushed #cnr-root :is(#cx-mini, #cx-mini-back) { right: calc(var(--cnr-pr, 0px) + 16px); }
+html.cnr-pushed #cnr-root[data-orientation="vertical"][data-navigation="continuous"] { left: var(--cnr-pl, 0px) !important; right: var(--cnr-pr, 0px) !important; inset-inline: var(--cnr-pl, 0px) var(--cnr-pr, 0px) !important; }
+@media (max-width: 760px) { html.cnr-pushed body { margin-left: 0 !important; margin-right: 0 !important; } }
+#cnr-root .cx-dock-grip { position: absolute; top: 0; bottom: 0; left: -5px; width: 10px; cursor: ew-resize; touch-action: none; z-index: 3; }
+#cnr-root .cx-drawer.is-left .cx-dock-grip { left: auto; right: -5px; }
+#cnr-root .cx-dock-grip::after { content: ""; position: absolute; left: 3px; top: 50%; width: 4px; height: 44px; margin-top: -22px; border-radius: 2px; background: var(--cx-accent); opacity: 0; transition: opacity .15s; }
+#cnr-root .cx-dock-grip:hover::after, #cnr-root .cx-drawer.is-sizing .cx-dock-grip::after { opacity: 1; }
+@media (max-width: 720px) { #cnr-root .cx-dock-grip { display: none; } }
 #cnr-root .cx-drawer-header { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: none; }
 #cnr-root .cx-drawer-header h2 { font-size: 18px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #cnr-root #cnr-navigation .cx-drawer-header h2 { font-family: var(--font); }
@@ -8132,7 +8787,6 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
 #cnr-root .cx-group-reset { margin-top: 2px; }
 /* Nothing to reset while every slider in the group is hidden. */
 #cnr-root .cx-group:not([data-reset-keys]):not(:has(.cx-row:not([hidden]) input[type="range"])) > .cx-group-reset { display: none; }
-#cnr-root .cnr-font-preview { justify-content: center; padding: 14px; border-radius: 12px; background: var(--bg); color: var(--fg); font: 22px/1.7 var(--font); text-align: center; border: 1px solid var(--cx-line); }
 #cnr-root .cnr-keyrow, #cnr-root .cnr-shortcut-list > div { display: grid; grid-template-columns: minmax(0, 1fr) 74px 74px 28px; gap: 6px; align-items: center; padding: 6px 0; border-bottom: 1px solid color-mix(in srgb, var(--cx-ink) 8%, transparent); font-size: 13px; }
 #cnr-root .cx-keyfield { padding: 6px 4px; border: 1px solid var(--cx-line); border-radius: 8px; font-size: 12px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #cnr-root .cx-keyfield:focus { border-color: var(--cx-accent); background: var(--cx-active); }
@@ -8277,7 +8931,6 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
 #cnr-root :is(#cnr-player, #cx-mini, #cx-mini-back, #cnr-status, .cx-popover, .cnr-selection-actions, #cnr-page-nav) { background: var(--cx-panel); -webkit-backdrop-filter: var(--cx-blur); backdrop-filter: var(--cx-blur); }
 #cnr-root :is(.cx-drawer, .cx-modal, .cx-load-error, #cnr-dictionary-popup, .cx-popup) { background: var(--cx-panel-dense); -webkit-backdrop-filter: var(--cx-blur); backdrop-filter: var(--cx-blur); }
 #cnr-root .cx-glass { background: var(--cx-panel-dense) !important; -webkit-backdrop-filter: var(--cx-blur); backdrop-filter: var(--cx-blur); }
-#cnr-root[data-panels="glass"] .cx-seg button[aria-pressed="true"] { background: color-mix(in srgb, var(--cx-raised) 80%, transparent); }
 
 /* ============================================================
    Launch button (outside the reader)
@@ -8378,7 +9031,7 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
 #cnr-root[data-selection-toolbar="labels"] .cnr-selection-actions[data-tip]::after { display: none; }
 
 /* History is grouped by day. */
-#cnr-root .cnr-nav-day { position: sticky; top: 0; z-index: 1; padding: 12px 10px 6px; font-size: 12.5px; font-weight: 650; color: var(--cx-ink-2); background: var(--cx-panel-dense, transparent); }
+#cnr-root .cnr-nav-day { --cx-day-bg: color-mix(in srgb, var(--cx-surface) calc(var(--cx-glass, 62%) + 12%), var(--bg)); position: sticky; top: -2px; z-index: 2; margin: 0; padding: 16px 10px 18px; font-size: 12.5px; font-weight: 650; color: var(--cx-ink-2); background: linear-gradient(to bottom, var(--cx-day-bg) calc(100% - 12px), transparent); pointer-events: none; }
 
 /* History by book: the open book's chapters sit under its card. */
 #cnr-root .cx-chip.selected { background: var(--cx-accent-soft, #ffffff22); color: var(--cx-ink); box-shadow: inset 0 0 0 1px var(--cx-accent); }
@@ -8477,7 +9130,7 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
 
 /* Now playing: one card that says where the sound comes from, which audio it is, and whether it is in step. */
 #cnr-root .cx-row.bs-status { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 0; padding: 0; margin-block: 2px 8px; border-radius: 18px; background: var(--cx-card); box-shadow: inset 0 0 0 1px var(--cx-line); overflow: hidden; }
-#cnr-root .cx-row.bs-status[data-source="saved"] { background: color-mix(in srgb, var(--cx-accent) 10%, var(--cx-card)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cx-accent) 38%, var(--cx-line)); }
+#cnr-root .cx-row.bs-status[data-source="live"] { background: color-mix(in srgb, var(--cx-accent) 10%, var(--cx-card)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cx-accent) 38%, var(--cx-line)); }
 #cnr-root .bs-now { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 14px 16px 13px; }
 #cnr-root .bs-src { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 3px 10px 3px 8px; border-radius: 999px; background: color-mix(in srgb, var(--fg) 10%, transparent); color: var(--cx-ink-2); font-size: 12px; line-height: 1.5; }
 #cnr-root .bs-src b { flex: none; font-weight: 650; color: var(--cx-ink); }
@@ -8485,8 +9138,8 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
 #cnr-root .bs-src em::before { content: "·"; margin-right: 6px; }
 #cnr-root .bs-src-icon { display: inline-grid; flex: none; place-items: center; }
 #cnr-root .bs-src-icon .cx-icon { width: 14px; height: 14px; }
-#cnr-root .bs-status[data-source="saved"] .bs-src { background: color-mix(in srgb, var(--cx-accent) 24%, transparent); color: var(--cx-ink); }
-#cnr-root .bs-status[data-source="saved"] .bs-src-icon { color: var(--cx-accent); }
+#cnr-root .bs-status[data-source="live"] .bs-src { background: color-mix(in srgb, var(--cx-accent) 24%, transparent); color: var(--cx-ink); }
+#cnr-root .bs-status[data-source="live"] .bs-src-icon { color: var(--cx-accent); }
 #cnr-root .bs-now > strong { font-size: 16.5px; font-weight: 700; line-height: 1.35; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 #cnr-root .bs-now > small:not(.bs-src) { color: var(--cx-ink-2); font-size: 12.5px; line-height: 1.45; }
 #cnr-root .bs-state { display: flex; align-items: flex-start; gap: 12px; padding: 13px 16px 15px; border-top: 1px solid var(--cx-line); background: color-mix(in srgb, var(--bg) 22%, transparent); }
@@ -8556,7 +9209,67 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
 #cnr-root .bs-off { padding: 16px; border-radius: 18px; background: var(--cx-card); box-shadow: inset 0 0 0 1px var(--cx-line); }
 #cnr-root .bs-off p { color: var(--cx-ink-2); font-size: 13px; line-height: 1.55; }
 #cnr-root .bs-off .cx-btn { align-self: flex-start; padding: 9px 18px; border-radius: 999px; }
-#cnr-root .bs-back { justify-content: center; }
+
+/* Downloads: the map of one book */
+#cnr-root #cnr-downloads { --dl-text: #d9a441; --dl-voice: var(--cx-accent); --dl-audio: #3fbf73; --dl-empty: color-mix(in srgb, var(--fg) 12%, transparent); }
+#cnr-root #cnr-downloads .cx-downloads-tabs button { white-space: nowrap; }
+#cnr-root #cnr-downloads .cx-downloads-tabs button[data-busy]::after { content: ""; flex: none; width: 7px; height: 7px; margin-left: 6px; border-radius: 50%; background: var(--cx-accent); }
+#cnr-root #cnr-downloads .cx-dl-card .cx-book-head { cursor: default; }
+#cnr-root #cnr-downloads .cx-dl-card .cx-book-body { display: flex; flex-direction: column; gap: 10px; }
+#cnr-root #cnr-downloads .cx-dl-card .cx-book-body > .cx-chips { padding: 0; }
+#cnr-root #cnr-downloads .cx-dl-card .cx-book-body > .cx-history-hint { margin: 0; }
+#cnr-root #cnr-downloads .cx-dl-card .cx-book-body > :empty { display: none; }
+#cnr-root .cx-dl-ov { position: relative; display: flex; flex-direction: column; gap: 2px; padding: 3px 0; touch-action: none; cursor: pointer; }
+#cnr-root .cx-dl-strip { display: flex; gap: 1px; height: 5px; }
+#cnr-root .cx-dl-strip i { flex: 1; min-width: 0; border-radius: 1px; background: color-mix(in srgb, var(--dl-c) calc(var(--f, 0) * 100%), var(--dl-empty)); }
+#cnr-root .cx-dl-strip.cx-dl-text, #cnr-root .cx-dl-lane.cx-dl-text { --dl-c: var(--dl-text); }
+#cnr-root .cx-dl-strip.cx-dl-voice, #cnr-root .cx-dl-lane.cx-dl-voice { --dl-c: var(--dl-voice); }
+#cnr-root .cx-dl-lane.cx-dl-pick { --dl-c: var(--cx-ink); }
+#cnr-root .cx-dl-win { position: absolute; top: 0; bottom: 0; border: 2px solid var(--cx-ink); border-radius: 5px; pointer-events: none; min-width: 8px; }
+#cnr-root .cx-dl-pager { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#cnr-root .cx-dl-pager .cx-btn { width: 40px; padding: 6px 0; font-size: 18px; line-height: 1; }
+#cnr-root .cx-dl-range { flex: 1; text-align: center; font-size: 13px; font-variant-numeric: tabular-nums; }
+#cnr-root .cx-dl-lanes { display: flex; flex-direction: column; gap: 6px; touch-action: pan-y; user-select: none; cursor: pointer; }
+#cnr-root .cx-dl-lane { display: flex; align-items: center; gap: 8px; }
+#cnr-root .cx-dl-lane > b { flex: none; width: 56px; font-size: 12.5px; font-weight: 550; color: var(--dl-c); }
+#cnr-root .cx-dl-cells { display: flex; gap: 1px; flex: 1; min-width: 0; height: 24px; }
+#cnr-root .cx-dl-cells i { flex: 1; min-width: 0; border-radius: 2px; background: var(--dl-empty); }
+#cnr-root .cx-dl-cells i.all { background: var(--dl-c); }
+#cnr-root .cx-dl-cells i.some { background: linear-gradient(90deg, var(--dl-c) calc(var(--f, .5) * 100%), var(--dl-empty) 0); }
+#cnr-root .cx-dl-pick .cx-dl-cells { height: 14px; }
+#cnr-root .cx-dl-pick .cx-dl-cells i.here { position: relative; }
+#cnr-root .cx-dl-pick .cx-dl-cells i.here::after { content: ""; position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px 0 0 -3px; border-radius: 50%; background: var(--cx-accent); box-shadow: 0 0 0 1.5px var(--cx-panel, #111); }
+#cnr-root .cx-dl-legend span.here::before { border-radius: 50%; background: var(--cx-accent); }
+#cnr-root .cx-dl-ruler { display: flex; justify-content: space-between; padding-left: 64px; color: var(--cx-ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+#cnr-root .cx-dl-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--cx-ink-2); font-size: 12px; align-items: center; }
+#cnr-root .cx-dl-legend span::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 6px; border-radius: 2px; background: var(--dl-empty); vertical-align: -1px; }
+#cnr-root .cx-dl-legend span.all::before { background: linear-gradient(90deg, var(--dl-text) 50%, var(--dl-voice) 50%); }
+#cnr-root .cx-dl-legend span.some::before { background: linear-gradient(90deg, color-mix(in srgb, var(--dl-text) 50%, var(--dl-empty)) 50%, color-mix(in srgb, var(--dl-voice) 50%, var(--dl-empty)) 50%); }
+#cnr-root .cx-dl-legend span.pick::before { background: var(--cx-ink); }
+#cnr-root .cx-dl-legend .cx-dl-hint { flex: 1 1 100%; font-size: 12px; }
+#cnr-root .cx-dl-wants { display: flex; flex-direction: column; }
+#cnr-root .cx-dl-want { display: flex; align-items: center; gap: 12px; padding: 10px 0; }
+#cnr-root .cx-dl-want + .cx-dl-want { border-top: 1px solid var(--cx-line); }
+#cnr-root .cx-dl-want .cx-book-words { gap: 2px; }
+#cnr-root .cx-dl-want strong { font-size: 14px; font-weight: 600; }
+#cnr-root .cx-dl-want small { color: var(--cx-ink-2); font-size: 12.5px; line-height: 1.45; }
+#cnr-root .cx-dl-want .cx-btn { flex: none; }
+#cnr-root .cx-dl-want.off { opacity: .6; }
+#cnr-root .cx-dl-bar { align-self: stretch; flex: none; width: 4px; border-radius: 2px; background: var(--dl-c, var(--cx-line)); }
+#cnr-root .cx-dl-want.cx-dl-text { --dl-c: var(--dl-text); }
+#cnr-root .cx-dl-want.cx-dl-voice { --dl-c: var(--dl-voice); }
+#cnr-root .cx-dl-want.cx-dl-audio { --dl-c: var(--dl-audio); }
+#cnr-root .cx-narr-badge.saved.t::before, #cnr-root .cx-narr-badge.saved.v::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 5px; border-radius: 2px; }
+#cnr-root .cx-narr-badge.saved.t::before { background: var(--dl-text, #d9a441); }
+#cnr-root .cx-narr-badge.saved.v::before { background: var(--dl-voice, var(--cx-accent)); }
+#cnr-root .cx-narr-row small + small { margin-left: -4px; }
+#cnr-root .cx-narr-row[hidden] { display: none; }
+#cnr-root .cx-dl-meter { display: flex; gap: 2px; height: 10px; }
+#cnr-root .cx-dl-meter i { min-width: 4px; border-radius: 3px; }
+#cnr-root .cx-dl-meter .cx-dl-text, #cnr-root .cx-dl-k-text::before { background: var(--dl-text); }
+#cnr-root .cx-dl-meter .cx-dl-voice, #cnr-root .cx-dl-k-voice::before { background: var(--dl-voice); }
+#cnr-root .cx-dl-meter .cx-dl-audio, #cnr-root .cx-dl-k-audio::before { background: var(--dl-audio); }
+#cnr-root .cx-dl-chapters .cx-narr-list { max-height: 40vh; }
 
 /* ============================================================
    One look everywhere
@@ -8602,7 +9315,8 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
 #cnr-root .cx-saved-video { display: block; margin: 10px 2px 2px; color: var(--cx-ink-2); font-size: 12px; }
 #cnr-root #cnr-downloads .cx-saved-book .cx-book-head { padding-bottom: 8px; }
 #cnr-root .cnr-nav-move { position: absolute !important; right: 38px; top: 8px; }
-#cnr-root .cnr-saved-row .cnr-nav-entry { padding-right: 76px; }
+#cnr-root .cnr-nav-file { position: absolute !important; right: 72px; top: 8px; }
+#cnr-root .cnr-saved-row .cnr-nav-entry { padding-right: 110px; }
 #cnr-root .cx-move-list { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 2px 10px; }
 #cnr-root .cx-move-list > small { flex: 1 1 100%; color: var(--cx-ink-2); font-size: 12px; }
 
@@ -8614,6 +9328,509 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
 #cnr-root .cx-queue .cx-chips { gap: 8px; }
 #cnr-root .cx-queue .cx-btn { padding: 7px 18px; border-radius: 999px; }
 #cnr-root #cnr-downloads .cx-book-chapters { margin-left: 0; padding-left: 0; border-left: 0; }
+
+#cnr-root #cnr-downloads .cx-diag { margin: 20px 0 8px; padding: 14px 16px; border-radius: 18px; background: var(--cx-card); box-shadow: inset 0 0 0 1px var(--cx-line); }
+#cnr-root .cx-diag-title { font-size: 14px; }
+#cnr-root .cx-diag .cx-history-hint { margin: 4px 0 10px; }
+#cnr-root .cx-diag-out { box-sizing: border-box; width: 100%; margin-top: 10px; padding: 10px; border-radius: 12px; border: 0; background: color-mix(in srgb, var(--bg) 40%, transparent); color: var(--cx-ink); font: 11.5px/1.5 ui-monospace, monospace; resize: none; user-select: text; }
+
+/* ============================================================
+   Flat panels (the approved redesign)
+   Boxes are for objects only: the Theme picker, a book, a note, a saved book, a status card, an audio group.
+   Settings and lists are plain rows with hairlines under a quiet heading. Panels never scroll sideways.
+   ============================================================ */
+#cnr-root {
+    --cx-switch-off: color-mix(in srgb, var(--cx-ink) 16%, var(--cx-surface));
+    --cx-switch-off-thumb: color-mix(in srgb, var(--cx-ink) 62%, var(--cx-surface));
+    --cx-switch-on: color-mix(in srgb, var(--cx-accent) 52%, var(--cx-surface));
+    --cx-switch-on-thumb: color-mix(in srgb, var(--cx-ink) 94%, var(--cx-accent));
+    --cx-scroll: color-mix(in srgb, var(--cx-accent) 42%, transparent);
+}
+
+/* Settings: a tab strip along the top, as on the phone. */
+#cnr-root .cnr-settings-body, #cnr-root .cnr-settings-body[data-rail] { flex-direction: column; gap: 4px; }
+#cnr-root .cnr-rail, #cnr-root .cnr-settings-body[data-rail="icons"] .cnr-rail { width: auto; flex: none; flex-direction: row; gap: 0; border-bottom: 1px solid var(--cx-line); }
+#cnr-root .cnr-rail-fold { display: none; }
+#cnr-root .cnr-tabs { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); flex: 1; gap: 0; overflow: hidden; }
+#cnr-root .cnr-tabs button, #cnr-root .cnr-settings-body[data-rail="icons"] .cnr-tabs button { flex-direction: column; justify-content: flex-start; align-items: center; gap: 4px; height: auto; padding: 8px 2px 9px; border-radius: 0; background: none; box-shadow: none; border-bottom: 2px solid transparent; font-size: 11px; text-align: center; font-weight: 500; }
+#cnr-root .cnr-tabs button span, #cnr-root .cnr-settings-body[data-rail="icons"] .cnr-tabs button span { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#cnr-root .cnr-tabs button:hover { background: var(--cx-hover); }
+#cnr-root .cnr-tabs button[data-active="true"] { background: none; box-shadow: none; border-bottom-color: var(--cx-accent); color: var(--cx-accent); font-weight: 600; }
+#cnr-root .cnr-tabs button[data-active="true"] .cx-icon { color: var(--cx-accent); }
+#cnr-root .cnr-settings-content { border-left: 0; padding: 0 0 32px; overflow-x: hidden; scrollbar-gutter: auto; }
+#cnr-root .cnr-settings-content .cx-group, #cnr-root .bs-body > .cx-group { margin-bottom: 4px; padding: 0; border-radius: 0; background: none; box-shadow: none; }
+#cnr-root .cnr-settings-content .cx-group > :is(h3, summary), #cnr-root .bs-body > .cx-group > :is(h3, summary) { padding: 20px 0 6px; font-size: 12px; font-weight: 600; letter-spacing: 0; color: var(--cx-accent); }
+#cnr-root .cnr-settings-content details.cx-group:not([open]), #cnr-root .bs-body > details.cx-group:not([open]) { padding-bottom: 0; }
+#cnr-root .cnr-settings-content details.cx-group:not([open]) > summary, #cnr-root .bs-body > details.cx-group:not([open]) > summary { padding-bottom: 12px; border-bottom: 1px solid var(--cx-line); }
+#cnr-root .cx-group > summary::after { border-color: var(--cx-accent); }
+/* The Theme picker is an object, so it keeps its box. */
+#cnr-root .bs-body .cx-group-body > .cx-row { padding: 11px 0; }
+
+/* Shortcuts, grouped by what they do. */
+#cnr-root .cnr-shortcut-list > h4 { margin: 18px 0 4px; color: var(--cx-accent); font-size: 12px; font-weight: 600; }
+#cnr-root .cx-help-body dt.cx-help-group { grid-column: 1 / -1; margin-top: 8px; color: var(--cx-accent); font-size: 12px; font-weight: 600; }
+#cnr-root .cx-help-body dt > span { color: var(--cx-ink-2); font-size: 12px; }
+
+/* Switches: soft, recessed, no harsh contrast. */
+#cnr-root .cx-ui input.cx-switch { background: var(--cx-switch-off); }
+#cnr-root .cx-ui input.cx-switch::after { background: var(--cx-switch-off-thumb); box-shadow: none; }
+#cnr-root .cx-ui input.cx-switch:checked { background: var(--cx-switch-on); }
+#cnr-root .cx-ui input.cx-switch:checked::after { background: var(--cx-switch-on-thumb); }
+
+/* Scrollbars: a thin bar tinted with the accent, vertical only, no track. */
+#cnr-root :is(.cnr-settings-content, .cnr-nav-list, #cnr-downloads .cnr-nav-list, .cx-popover, #cx-listen > .cx-popover-body, .bs-scroll, .cx-offline-parts, .cx-narr-list, .cx-diag-out, .bs-result-list, .cx-command-list, .cx-help-body, .cx-move-list) {
+    overflow-x: hidden; scrollbar-width: auto; scrollbar-gutter: auto; -webkit-mask-image: none; mask-image: none;
+}
+#cnr-root :is(.cnr-settings-content, .cnr-nav-list, #cnr-downloads .cnr-nav-list, .cx-popover, #cx-listen > .cx-popover-body, .bs-scroll, .cx-offline-parts, .cx-narr-list, .cx-diag-out, .bs-result-list, .cx-command-list, .cx-help-body)::-webkit-scrollbar { display: block; width: 4px; height: 0; background: transparent; }
+#cnr-root :is(.cnr-settings-content, .cnr-nav-list, #cnr-downloads .cnr-nav-list, .cx-popover, #cx-listen > .cx-popover-body, .bs-scroll, .cx-offline-parts, .cx-narr-list, .cx-diag-out, .bs-result-list, .cx-command-list, .cx-help-body)::-webkit-scrollbar-track { background: transparent; }
+#cnr-root :is(.cnr-settings-content, .cnr-nav-list, #cnr-downloads .cnr-nav-list, .cx-popover, #cx-listen > .cx-popover-body, .bs-scroll, .cx-offline-parts, .cx-narr-list, .cx-diag-out, .bs-result-list, .cx-command-list, .cx-help-body)::-webkit-scrollbar-thumb { border-radius: 2px; background: var(--cx-scroll); }
+@supports not selector(::-webkit-scrollbar) {
+    #cnr-root :is(.cnr-settings-content, .cnr-nav-list, .cx-popover, .bs-scroll, .cx-offline-parts, .cx-narr-list, .cx-diag-out, .bs-result-list, .cx-command-list, .cx-help-body) { scrollbar-width: thin; scrollbar-color: var(--cx-scroll) transparent; }
+}
+#cnr-root .cnr-nav-list { padding-bottom: 24px; }
+
+/* Find an action: the search box and the first item never touch. */
+#cnr-root #cx-command > input { margin: 0; }
+#cnr-root .cx-command-list { padding: 12px 8px 8px; }
+@media (max-width: 720px) {
+    #cnr-root .cnr-rail { margin-inline: -12px; }
+    #cnr-root .cnr-tabs button, #cnr-root .cnr-settings-body[data-rail="icons"] .cnr-tabs button { font-size: 10.5px; padding-inline: 0; }
+}
+
+/* ============================================================
+   Matching the drawings: fields, selectors, sliders, buttons, tabs, hairlines
+   ============================================================ */
+#cnr-root { --cx-hair: color-mix(in srgb, var(--cx-ink) 8%, transparent); --cx-field: color-mix(in srgb, var(--cx-ink) 6%, transparent); --cx-seg-on: color-mix(in srgb, var(--cx-accent) 17%, transparent); }
+/* Fields are quiet fills with no outline. */
+#cnr-root .cx-ui input:where([type="search"], [type="text"], [type="url"], [type="number"]), #cnr-root .cx-ui textarea { border: 0; background-color: var(--cx-field); border-radius: 12px; padding: 10px 13px; }
+#cnr-root .cx-ui input:where([type="search"], [type="text"], [type="url"], [type="number"]):focus, #cnr-root .cx-ui textarea:focus { outline: 0; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--cx-accent) 60%, transparent); }
+#cnr-root .cx-drawer > input[type="search"], #cnr-root .cnr-settings-search { height: 40px; padding: 0 12px 0 38px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='%239a9ca3' stroke-width='1.7' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='6'/%3E%3Cpath d='M20 20l-4-4'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: 12px 50%; }
+/* Selectors */
+#cnr-root .cx-ui select.cx-select { border: 0; background-color: var(--cx-field); border-radius: 10px; }
+#cnr-root .cx-seg, #cnr-root .cx-source .cx-seg, #cnr-root .cx-downloads-tabs { gap: 0; padding: 3px; border-radius: 10px; background: var(--cx-field); box-shadow: none; }
+#cnr-root .cx-seg button, #cnr-root .cx-downloads-tabs button { border-radius: 8px; font-weight: 500; padding: 7px 10px; }
+#cnr-root .cx-seg button[aria-pressed="true"], #cnr-root .cx-source .cx-seg button[aria-pressed="true"], #cnr-root .cx-downloads-tabs button[aria-pressed="true"] { background: var(--cx-seg-on); box-shadow: none; color: var(--cx-ink); font-weight: 600; }
+#cnr-root .cx-source .cx-seg button { height: auto; }
+/* Sliders: a thin track and a plain thumb. */
+#cnr-root .cx-ui input.cx-range::-webkit-slider-runnable-track { height: 4px; background: linear-gradient(to right, var(--cx-accent) var(--fill, 50%), color-mix(in srgb, var(--cx-ink) 13%, transparent) var(--fill, 50%)); }
+#cnr-root .cx-ui input.cx-range::-webkit-slider-thumb { width: 16px; height: 16px; margin-top: -6px; border: 0; background: color-mix(in srgb, var(--cx-ink) 94%, var(--cx-accent)); box-shadow: 0 1px 3px rgba(0, 0, 0, .35); }
+#cnr-root .cx-ui input.cx-range::-moz-range-track { height: 4px; background: color-mix(in srgb, var(--cx-ink) 13%, transparent); }
+#cnr-root .cx-ui input.cx-range::-moz-range-progress { height: 4px; }
+#cnr-root .cx-ui input.cx-range::-moz-range-thumb { width: 16px; height: 16px; border: 0; background: color-mix(in srgb, var(--cx-ink) 94%, var(--cx-accent)); }
+/* Buttons are pills; primary is a filled accent. */
+#cnr-root .cx-btn { border-radius: 999px; border-color: color-mix(in srgb, var(--cx-ink) 14%, transparent); padding: 8px 16px; font-weight: 500; }
+#cnr-root .cx-btn.cx-primary { border-color: transparent; }
+#cnr-root .cx-btn.cx-quiet { padding-inline: 8px; }
+#cnr-root .cx-btn.cx-danger { border-color: color-mix(in srgb, #ff9d96 35%, transparent); color: #ff9d96; }
+/* The close button is a soft circle. */
+#cnr-root .cx-drawer-header .cx-iconbtn, #cnr-root .cx-modal .cx-drawer-header .cx-iconbtn { width: 36px; height: 36px; border-radius: 50%; background: color-mix(in srgb, var(--cx-ink) 7%, transparent); }
+#cnr-root .cx-drawer-header h2 { font-size: 19px; font-weight: 600; }
+/* Library tabs use the same strip as Settings. */
+#cnr-root .cnr-nav-tabs { gap: 0; border-bottom: 1px solid var(--cx-hair); }
+#cnr-root .cnr-nav-tabs button, #cnr-root .cnr-nav-tabs button.selected { padding: 8px 2px 9px; border-radius: 0; background: none; box-shadow: none; border-bottom: 2px solid transparent; font-size: 11px; font-weight: 500; }
+#cnr-root .cnr-nav-tabs button.selected { border-bottom-color: var(--cx-accent); color: var(--cx-accent); font-weight: 600; }
+/* One strength of hairline and of card edge everywhere. */
+#cnr-root .cnr-rail { border-bottom-color: var(--cx-hair); }
+#cnr-root .cx-group-body > * + *, #cnr-root .cnr-settings-content .cx-group-body > * + *, #cnr-root .bs-body .cx-group-body > .cx-row { border-top-color: var(--cx-hair); }
+#cnr-root .cx-book-card, #cnr-root .cx-row.bs-status, #cnr-root .bs-off, #cnr-root #cnr-downloads .cx-diag, #cnr-root #cnr-downloads .cx-queue, #cnr-root .cx-book-card { border-color: color-mix(in srgb, var(--cx-ink) 7%, transparent); }
+#cnr-root .cx-theme[aria-pressed="true"] .cx-theme-sample { outline-width: 1.5px; }
+
+/* Overlay "Each page": the dark panel follows the pages. Scrolling and cinematic reading
+   draw it exactly like the text-area panel; paginated reading draws one panel per page. */
+#cnr-root[data-overlay="page"]:not([data-navigation="paginated"]) #cnr-content {
+  background: rgba(0,0,0,var(--overlay-alpha)); backdrop-filter: blur(var(--overlay-blur));
+  border-radius: 16px; padding-left: 28px; padding-right: 28px;
+}
+#cnr-root[data-tone="light"][data-overlay="page"]:not([data-navigation="paginated"]) #cnr-content {
+  background: color-mix(in srgb, var(--bg) calc(var(--overlay-alpha) * 100%), transparent);
+}
+#cnr-root[data-overlay="page"][data-text-layout="transcript"] #cnr-content { background: transparent !important; backdrop-filter: none !important; }
+#cnr-root[data-overlay="page"][data-text-layout="transcript"]::before { display: block; inset: 0 max(0px,calc((100% - var(--cinema-panel-width))/2)); }
+#cnr-root[data-overlay="page"][data-text-layout="transcript"][data-orientation="vertical"]::before { inset: 0; }
+/* Paginated: the surface is the page area plus a little air. */
+#cnr-root[data-navigation="paginated"][data-overlay="page"] #cnr-content { background: transparent !important; backdrop-filter: none !important; border-radius: 0 !important; }
+#cnr-root[data-navigation="paginated"][data-overlay="page"]::before,
+#cnr-root[data-navigation="paginated"][data-overlay="page"]::after {
+  display: block; content: ""; position: fixed; pointer-events: none; z-index: 1; border-radius: 16px;
+  top: max(0px, calc(var(--page-top, 48px) - 16px)); bottom: max(0px, calc(max(var(--page-bottom, 48px), 56px) - 16px));
+  background: rgba(0,0,0,var(--overlay-alpha)); backdrop-filter: blur(var(--overlay-blur));
+}
+#cnr-root[data-tone="light"][data-navigation="paginated"][data-overlay="page"]::before,
+#cnr-root[data-tone="light"][data-navigation="paginated"][data-overlay="page"]::after {
+  background: color-mix(in srgb, var(--bg) calc(var(--overlay-alpha) * 100%), transparent);
+}
+/* single page: one surface around the text column */
+#cnr-root[data-navigation="paginated"][data-overlay="page"][data-orientation="horizontal"]::before { left: calc(max(var(--page-margin), (100% - var(--width))/2) - 16px); right: calc(max(var(--page-margin), (100% - var(--width))/2) - 16px); }
+#cnr-root[data-navigation="paginated"][data-overlay="page"][data-orientation="vertical"]::before { left: calc(var(--page-margin) - 16px); right: calc(var(--page-margin) - 16px); }
+#cnr-root[data-navigation="paginated"][data-overlay="page"][data-page-arrangement="centered"]::before { left: calc(var(--centered-inset) + var(--page-margin) - 16px); right: calc(var(--centered-inset) + var(--page-margin) - 16px); }
+#cnr-root[data-navigation="paginated"][data-overlay="page"]::after { display: none; }
+/* spread: two leaves with the gutter between them */
+#cnr-root[data-navigation="paginated"][data-overlay="page"][data-page-arrangement="spread"]::before { left: calc(var(--page-margin) - 16px); right: max(calc(50% + 3px), calc(50% + var(--page-gutter, 0px)/2 - 16px)); }
+#cnr-root[data-navigation="paginated"][data-overlay="page"][data-page-arrangement="spread"]::after { display: block; left: max(calc(50% + 3px), calc(50% + var(--page-gutter, 0px)/2 - 16px)); right: calc(var(--page-margin) - 16px); }
+
+/* ============================================================
+   Quality pass: details checked against the drawings
+   ============================================================ */
+/* One scrollbar everywhere: 4px, accent tint, inset from the edge so it never touches a panel border. */
+#cnr-root :is(.cnr-settings-content, .cnr-nav-list, #cnr-downloads .cnr-nav-list, .cx-popover, #cx-listen > .cx-popover-body, .bs-scroll, .cx-offline-parts, .cx-narr-list, .cx-diag-out, .bs-result-list, .cx-command-list, .cx-help-body, .cx-move-list)::-webkit-scrollbar { width: 10px; }
+#cnr-root :is(.cnr-settings-content, .cnr-nav-list, #cnr-downloads .cnr-nav-list, .cx-popover, #cx-listen > .cx-popover-body, .bs-scroll, .cx-offline-parts, .cx-narr-list, .cx-diag-out, .bs-result-list, .cx-command-list, .cx-help-body, .cx-move-list)::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 5px; background-clip: padding-box; background-color: var(--cx-scroll); }
+/* Lists keep their width when a card opens and a scrollbar appears. */
+#cnr-root :is(.cnr-nav-list, .cnr-settings-content, .bs-scroll, .cx-popover) { scrollbar-gutter: stable; }
+/* Focus: a quiet ring, never a bright outline around a field. */
+#cnr-root .cx-ui :focus-visible { outline: 0; box-shadow: 0 0 0 2px color-mix(in srgb, var(--cx-accent) 42%, transparent); }
+#cnr-root .cx-ui input:where([type="search"], [type="text"], [type="url"], [type="number"]):focus, #cnr-root .cx-ui textarea:focus, #cnr-root #cx-command > input:focus { outline: 0; box-shadow: none; background-color: color-mix(in srgb, var(--cx-ink) 10%, transparent); }
+#cnr-root .cx-ui .cx-seg button:focus-visible, #cnr-root .cx-ui .cx-downloads-tabs button:focus-visible { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--cx-accent) 45%, transparent); }
+/* Find an action: the box is a soft field, the list starts clear of it. */
+#cnr-root #cx-command > input { margin: 12px 12px 0; width: calc(100% - 24px); padding: 12px 14px; border: 0; border-radius: 12px; background-color: var(--cx-field); }
+#cnr-root .cx-command-list { padding: 10px 8px 8px; }
+#cnr-root .cx-command-list button + button { margin-top: 2px; }
+/* The playback source switch is a full-width, comfortable control. */
+/* Downloads */
+#cnr-root #cnr-downloads .cx-chips + .cx-chips.cx-rename { margin-top: 12px; }
+#cnr-root #cnr-downloads .cx-export-kept { padding: 2px 0 6px; border: 0; background: none; box-shadow: none; border-radius: 0; }
+#cnr-root #cnr-downloads .cx-export-kept strong { display: block; font-size: 15px; font-weight: 600; }
+#cnr-root #cnr-downloads .cx-export-kept small { display: block; margin-top: 2px; color: var(--cx-ink-2); }
+#cnr-root #cnr-downloads .cx-export-range { align-items: center; margin-top: 4px; }
+#cnr-root #cnr-downloads .cx-export-range input { width: 56px; text-align: center; padding-inline: 6px; }
+#cnr-root #cnr-downloads .cx-downloads-heading { margin: 22px 2px 8px; font-size: 13px; font-weight: 600; color: var(--cx-ink-2); }
+/* Saved books read as one grouped surface with hairlines between them. */
+#cnr-root #cnr-downloads .cx-saved-book { margin: 0 !important; border-radius: 0 !important; border-width: 0 1px 1px; border-style: solid; border-color: var(--cx-hair); box-shadow: none; background: var(--cx-card); }
+#cnr-root #cnr-downloads .cx-downloads-heading + .cx-saved-book { border-top-width: 1px; border-radius: 16px 16px 0 0 !important; }
+#cnr-root #cnr-downloads .cx-saved-book:not(:has(+ .cx-saved-book)) { border-radius: 0 0 16px 16px !important; }
+#cnr-root #cnr-downloads .cx-downloads-heading + .cx-saved-book:not(:has(+ .cx-saved-book)) { border-radius: 16px !important; }
+#cnr-root #cnr-downloads .cx-saved-book + .cx-diag, #cnr-root #cnr-downloads .cx-saved-book + * { margin-top: 18px; }
+/* Bilibili: the lower sections are cards like the status card above them. */
+#cnr-root .bs-scroll { padding-inline: 14px 6px; margin-right: 0; }
+/* History: opening a book never moves the cards around it. */
+#cnr-root .cnr-nav-list { padding-inline: 14px 4px; }
+#cnr-root .cnr-nav-list .cx-book-card { box-sizing: border-box; width: auto; margin-inline: 0; max-width: 100%; }
+#cnr-root .bs-scroll { padding-inline: 0 4px; }
+#cnr-root .cx-ui .cx-seg button[aria-pressed="true"]:focus-visible, #cnr-root .cx-ui .cx-downloads-tabs button[aria-pressed="true"]:focus-visible { box-shadow: none; }
+
+/* "Each page": one surface per page, like leaves of a book. */
+#cnr-root[data-navigation="paginated"][data-overlay="page"]::before,
+#cnr-root[data-navigation="paginated"][data-overlay="page"]::after { border-radius: 18px; box-shadow: 0 0 0 1px rgba(255,255,255,.07), 0 14px 36px rgba(0,0,0,.28); }
+#cnr-root[data-navigation="paginated"][data-overlay="page"][data-page-arrangement="spread"]::before { left: calc(var(--page-margin) - 18px); right: calc(50% + 2px); border-radius: 18px 4px 4px 18px; background-image: linear-gradient(to left, rgba(0,0,0,.34), transparent 46px); }
+#cnr-root[data-navigation="paginated"][data-overlay="page"][data-page-arrangement="spread"]::after { left: calc(50% + 2px); right: calc(var(--page-margin) - 18px); border-radius: 4px 18px 18px 4px; background-image: linear-gradient(to right, rgba(0,0,0,.34), transparent 46px); }
+html.cnr-pushed #cnr-root[data-navigation="paginated"][data-overlay="page"][data-page-arrangement="spread"]::before { left:calc(var(--cnr-pl) + var(--page-margin) - 18px); right:calc(50% + (var(--cnr-pr) - var(--cnr-pl))/2 + 2px); }
+html.cnr-pushed #cnr-root[data-navigation="paginated"][data-overlay="page"][data-page-arrangement="spread"]::after { right:calc(var(--cnr-pr) + var(--page-margin) - 18px); left:calc(50% + (var(--cnr-pl) - var(--cnr-pr))/2 + 2px); }
+#cnr-root[data-navigation="paginated"][data-overlay="page"] #cnr-spread-seam { display: none !important; }
+#cnr-root[data-navigation="paginated"][data-overlay="page"][data-page-arrangement="single"]::before { left: calc(max(var(--page-margin), (100% - var(--width))/2) - 20px); right: calc(max(var(--page-margin), (100% - var(--width))/2) - 20px); }
+#cnr-root .cnr-nav-list { overflow-y: scroll; }
+/* The Bilibili list scrolls in the panel's own margin, so cards line up with the switch above. */
+#cnr-root .bs-scroll { margin-right: -10px; padding-inline: 0; scrollbar-gutter: stable; }
+/* A set scrollbar-color switches the styled 4px bar off in Chromium: leave it automatic so every panel shows the same bar. */
+#cnr-root :is(.cnr-settings-content, .cnr-nav-list, #cnr-downloads .cnr-nav-list, .cx-popover, #cx-listen > .cx-popover-body, .bs-scroll, .cx-offline-parts, .cx-narr-list, .cx-diag-out, .bs-result-list, .cx-command-list, .cx-help-body, .cx-move-list) { scrollbar-color: auto; scrollbar-width: auto; }
+/* Find an action: the search row spans the card with a hairline below it. */
+#cnr-root #cx-command > input, #cnr-root #cx-command > input:focus { margin: 0; width: 100%; padding: 17px 18px; border: 0; border-bottom: 1px solid var(--cx-hair); border-radius: 0; background: transparent; box-shadow: none; }
+#cnr-root .cx-command-list { padding: 12px 8px 8px; }
+
+/* Every switch is the same regular size as the ones in Settings. */
+#cnr-root .cx-seg button, #cnr-root .cx-source .cx-seg button, #cnr-root .cx-downloads-tabs button { height: auto; min-height: 0; padding: 8px 10px; font-size: 13px; }
+#cnr-root .cx-source .cx-seg, #cnr-root .cx-downloads-tabs { padding: 3px; border-radius: 10px; }
+/* Bilibili panel: flat groups like Settings, only the status card is a bubble. */
+#cnr-root .bs-body > .cx-group, #cnr-root .bs-body > details.cx-group { margin: 0 0 4px; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+#cnr-root .bs-body > .cx-group > :is(h3, summary) { padding: 20px 0 6px; font-size: 12px; font-weight: 600; color: var(--cx-accent); }
+#cnr-root .bs-body > details.cx-group:not([open]) > summary { padding-bottom: 12px; border-bottom: 1px solid var(--cx-hair); }
+/* Downloads: headings use the panel font. */
+#cnr-root #cnr-downloads .cx-downloads-heading { font-family: var(--cx-ui-font, inherit); font-style: normal; letter-spacing: 0; }
+#cnr-root #cnr-downloads .cx-book-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+#cnr-root #cnr-downloads .cx-book-size { flex: none; color: var(--cx-ink-2); font-size: 13px; font-variant-numeric: tabular-nums; }
+
+/* ---- Round 3: flat Bilibili panels, regular switch, Downloads like the drawing ---- */
+/* Only the status card is a bubble; the rest are plain rows with hairlines, like Settings. */
+#cnr-root .bs-body > .cx-group, #cnr-root #cx-listen .cx-popover-body > .cx-group, #cnr-root .bs-body > .cx-group:has(> .cx-group-head) { margin: 0; padding: 0; border-radius: 0; background: none; box-shadow: none; }
+#cnr-root .bs-body > .cx-group { border-top: 1px solid var(--cx-hair); }
+#cnr-root .bs-body > .cx-row.bs-status + .cx-group { border-top: 0; }
+#cnr-root .bs-scroll { padding-bottom: 28px; }
+/* The playback source switch is the same size as every other switch. */
+#cnr-root .cx-source .cx-seg button { height: auto; font-size: 13px; padding: 7px 10px; }
+#cnr-root .cx-source .cx-seg { padding: 3px; border-radius: 10px; }
+/* Downloads: headings use the panel font; buttons are the drawing's small pills. */
+#cnr-root #cnr-downloads .cx-downloads-heading { font: 600 13px/1.3 var(--cx-ui-font, Inter, system-ui, sans-serif); letter-spacing: 0; text-transform: none; }
+#cnr-root #cnr-downloads .cx-chips .cx-btn.cx-chip { padding: 6px 13px; font-size: 12.5px; }
+#cnr-root #cnr-downloads .cx-book-title { font-size: 16px; font-weight: 600; }
+#cnr-root #cnr-downloads .cx-saved-book { border-radius: 0 !important; }
+#cnr-root .cx-downloads-tabs button { height: 36px; }
+#cnr-root .cnr-nav-list { margin-inline: -16px; padding-inline: 16px 6px; }
+#cnr-root #cnr-downloads .cnr-nav-list, #cnr-root #cnr-navigation .cnr-nav-list { margin-inline: -16px; padding-inline: 16px 6px; }
+#cnr-root .cnr-nav-list > h3, #cnr-root .cnr-nav-list > h3.cx-downloads-heading { margin: 22px 2px 8px; font: 600 13px/1.3 var(--cx-ui-font, Inter, system-ui, sans-serif); }
+/* The Bilibili status card has the same visible edge as the Save card. */
+#cnr-root .cx-row.bs-status { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cx-ink) 12%, transparent); }
+#cnr-root .cx-row.bs-status[data-source="live"] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cx-accent) 40%, transparent); }
+#cnr-root .cx-seg button[hidden] { display: none !important; }
+/* Vertical text: the leaf is the whole reading box (page margin to page margin), not the horizontal column width. */
+#cnr-root[data-navigation="paginated"][data-overlay="page"][data-orientation="vertical"][data-page-arrangement="single"]::before { left: calc(var(--page-margin) - 20px); right: calc(var(--page-margin) - 20px); }
+
+/* Downloads: narration and the library folder */
+#cnr-root .cx-narr-card .cx-book-head, #cnr-root .cx-narr-kept .cx-book-head, #cnr-root .cx-inbox-card .cx-book-head, #cnr-root .cx-gsync-card .cx-book-head { cursor: default; }
+#cnr-root #cnr-downloads .cx-narr-card, #cnr-root #cnr-downloads .cx-narr-kept, #cnr-root #cnr-downloads .cx-inbox-card { border-color: var(--cx-line); }
+#cnr-root #cnr-downloads .cx-narr-card { border-color: color-mix(in srgb, var(--cx-accent) 40%, var(--cx-line)); }
+#cnr-root .cx-inbox-card .cx-book-head, #cnr-root .cx-gsync-card .cx-book-head { align-items: center; }
+#cnr-root #cnr-downloads .cx-inbox-card .cx-book-head, #cnr-root #cnr-downloads .cx-narr-kept .cx-book-head, #cnr-root #cnr-downloads .cx-gsync-card .cx-book-head { padding: 14px 16px; }
+#cnr-root #cnr-downloads .cx-inbox-card .cx-book-title, #cnr-root #cnr-downloads .cx-narr-kept .cx-book-title, #cnr-root #cnr-downloads .cx-gsync-card .cx-book-title { font-size: 15px; }
+#cnr-root #cnr-downloads .cx-inbox-card .cx-book-head small, #cnr-root #cnr-downloads .cx-narr-kept .cx-book-head small, #cnr-root #cnr-downloads .cx-narr-card .cx-book-head small { line-height: 1.45; }
+#cnr-root .cx-book-head .cx-inbox-dot { flex: none; display: block; width: 9px; height: 9px; padding: 0; border-radius: 50%; background: var(--cx-line); }
+#cnr-root .cx-book-head .cx-inbox-dot.ok, #cnr-root .cx-narr-status.ok i { background: #4cc38a; }
+#cnr-root .cx-book-head .cx-inbox-dot.off, #cnr-root .cx-narr-status.off i { background: #e0a050; }
+#cnr-root .cx-narr-status { display: flex; align-items: flex-start; gap: 9px; margin: 2px 0 4px; padding: 10px 12px; border-radius: 12px; font-size: 12.5px; line-height: 1.5; color: var(--cx-ink-2); background: color-mix(in srgb, var(--bg) 30%, transparent); box-shadow: inset 0 0 0 1px var(--cx-line); }
+#cnr-root .cx-narr-status i { flex: none; width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; }
+#cnr-root .cx-narr-card .cx-book-body > .cx-chips { padding: 10px 0 4px; }
+#cnr-root #cnr-downloads .cx-narr-card .cx-book-body > .cx-narr-quick { padding: 10px 0 6px; }
+#cnr-root .cx-narr-list { max-height: 34vh; overflow-y: auto; margin: 4px 0 2px; padding: 2px 4px; border-radius: 12px; background: color-mix(in srgb, var(--bg) 26%, transparent); box-shadow: inset 0 0 0 1px var(--cx-line); }
+#cnr-root .cx-narr-row { display: flex; align-items: center; gap: 11px; min-height: 40px; padding: 6px 8px; border-radius: 8px; font-size: 14px; cursor: pointer; }
+#cnr-root .cx-narr-row + .cx-narr-row { border-top: 1px solid color-mix(in srgb, var(--cx-line) 60%, transparent); }
+#cnr-root .cx-narr-row:hover { background: var(--cx-hover); }
+#cnr-root .cx-narr-row input { appearance: none; -webkit-appearance: none; flex: none; width: 22px; height: 22px; margin: 0; border: 2px solid var(--cx-ink-2); border-radius: 6px; background: transparent; display: grid; place-items: center; cursor: pointer; }
+#cnr-root .cx-narr-row input:checked { background: var(--cx-accent); border-color: var(--cx-accent); }
+#cnr-root .cx-narr-row input:checked::after { content: ""; width: 5px; height: 10px; margin-top: -2px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+#cnr-root .cx-narr-row input:focus-visible { outline: 2px solid var(--cx-accent); outline-offset: 2px; }
+#cnr-root .cx-narr-row.picked { background: color-mix(in srgb, var(--cx-accent) 16%, transparent); }
+#cnr-root .cx-narr-row.picked .cx-narr-title { font-weight: 700; }
+#cnr-root .cx-narr-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#cnr-root .cx-narr-badge { flex: none; padding: 2px 9px; border-radius: 999px; font: 600 11px var(--cx-ui-font); color: var(--cx-ink-2); box-shadow: inset 0 0 0 1px var(--cx-line); }
+#cnr-root .cx-narr-badge.saved { color: #4cc38a; box-shadow: inset 0 0 0 1px color-mix(in srgb, #4cc38a 55%, transparent); }
+#cnr-root .cx-narr-summary { margin: 10px 0 0 !important; }
+#cnr-root .cx-narr-bar { height: 6px; margin: 12px 0 2px; border-radius: 6px; overflow: hidden; background: var(--cx-line); }
+#cnr-root .cx-narr-bar i { display: block; height: 100%; border-radius: 6px; background: var(--cx-accent); transition: width .3s; }
+@media (max-width: 420px) {
+    #cnr-root .cx-downloads-tabs button { font-size: 13.5px; padding-inline: 4px; }
+}
+#cnr-root .cx-audio-add .cx-rename, #cnr-root .cx-inbox-card .cx-rename { flex-wrap: nowrap; padding: 6px 0 0; gap: 8px; }
+#cnr-root #cnr-downloads .cx-audio-add .cx-rename input, #cnr-root #cnr-downloads .cx-inbox-card .cx-rename input { flex: 1 1 0 !important; min-width: 0; width: auto !important; padding: 11px 14px; text-align: left; }
+#cnr-root #cnr-downloads .cx-audio-add .cx-book-body > .cx-chips .cx-btn.cx-primary, #cnr-root #cnr-downloads .cx-inbox-card .cx-book-body > .cx-chips .cx-btn.cx-primary { flex: none !important; padding: 11px 18px !important; }
+#cnr-root #cnr-downloads .cx-offline-empty, #cnr-root #cnr-downloads .cx-narr-kept, #cnr-root #cnr-downloads .cx-inbox-card { border-color: var(--cx-line); }
+#cnr-root #cnr-downloads .cx-offline-empty .cx-book-head { cursor: default; padding: 14px 16px; }
+#cnr-root #cnr-downloads .cx-offline-empty .cx-book-title { font-size: 15px; }
+#cnr-root .cx-narr-badge.partial { color: #e0a050; box-shadow: inset 0 0 0 1px color-mix(in srgb, #e0a050 55%, transparent); }
+#cnr-root .cx-narr-more { margin-top: 4px; }
+#cnr-root .cx-narr-more .cx-history-hint { margin: 10px 0 2px; }
+
+/* A dot on the play button says where the voice comes from: green = saved narration, blue = made just now. */
+#cnr-root #cnr-play { position: relative; }
+#cnr-root[data-narr="saved"] #cnr-play::after { content: ""; position: absolute; top: 5px; right: 5px; width: 8px; height: 8px; border-radius: 50%; background: #5cd68a; box-shadow: 0 0 0 2px var(--cx-panel, #111); }
+#cnr-root .cx-saved-chapters { display: flex; flex-direction: column; gap: 8px; }
+#cnr-root .cx-dl-choose { display: flex; flex-direction: column; gap: 8px; padding-top: 4px; }
+#cnr-root .cx-dl-choose > b { font-size: 13px; color: var(--cx-ink); }
+#cnr-root .cx-dl-choose .cx-chips { align-items: center; }
+#cnr-root .cx-dl-choose input[type="number"] { width: 64px; }
+#cnr-root .cx-dl-choose select { min-width: 0; max-width: 100%; height: 36px; border-radius: 18px; border: 1px solid var(--cx-line, #2c3036); background: var(--cx-card, #1a1c20); color: var(--cx-ink); padding: 0 10px; font: inherit; }
+
+/* ===== Downloads in the same look as Settings, and one width for every side panel ===== */
+#cnr-root #cnr-navigation { width: min(440px, 100%); }
+#cnr-root #cnr-downloads { width: min(520px, 100%); }
+#cnr-root #cnr-bili-panel { width: min(440px, 100%); }
+/* Sections: a small accent heading and plain rows. Only the map and the save plan stay in a card. */
+/* Chapter list: plain rows with hairlines */
+#cnr-root .cx-narr-list { padding: 0; border-radius: 0; background: none; box-shadow: none; border-top: 1px solid var(--cx-line); }
+#cnr-root .cx-narr-row { min-height: 46px; padding: 8px 2px; border-radius: 0; gap: 12px; }
+#cnr-root .cx-narr-row + .cx-narr-row { border-top: 1px solid var(--cx-hair, var(--cx-line)); }
+#cnr-root .cx-narr-row.picked { background: color-mix(in srgb, var(--cx-accent) 9%, transparent); }
+#cnr-root .cx-narr-row.picked .cx-narr-title { font-weight: 500; }
+#cnr-root .cx-narr-title { font-size: 14px; }
+#cnr-root .cx-narr-badge { padding: 0; border-radius: 0; box-shadow: none; background: none; font: 500 12px var(--cx-ui-font); color: var(--cx-ink-2); }
+#cnr-root .cx-narr-badge.saved.t { color: var(--dl-text, #d9a441); box-shadow: none; }
+#cnr-root .cx-narr-badge.saved.v { color: var(--dl-voice, var(--cx-accent)); box-shadow: none; }
+#cnr-root .cx-narr-badge.partial { color: color-mix(in srgb, var(--dl-voice, var(--cx-accent)) 70%, var(--cx-ink-2)); box-shadow: none; }
+#cnr-root .cx-narr-badge.saved::before { display: none; }
+/* Bilibili parts: the same plain rows */
+#cnr-root #cnr-downloads .cx-offline-parts { padding: 0; border-radius: 0; background: none; border-top: 1px solid var(--cx-line); }
+#cnr-root #cnr-downloads .cx-offline-row { min-height: 46px; padding: 8px 2px; gap: 12px; border-bottom: 1px solid var(--cx-hair, var(--cx-line)); border-radius: 0; }
+#cnr-root #cnr-downloads .cx-offline-row.picked { background: color-mix(in srgb, var(--cx-accent) 9%, transparent); }
+#cnr-root #cnr-downloads .cx-offline-row.picked span { font-weight: 500; }
+#cnr-root #cnr-downloads .cx-offline-row small { font-size: 12.5px; }
+
+/* ===== One tab bar for Settings, Contents and Downloads: icon over label, accent underline on the open one ===== */
+#cnr-root :is(.cnr-nav-tabs, .cx-downloads-tabs, .cx-source .cx-tabbar) { display: grid; grid-template-columns: repeat(var(--tabs, 5), minmax(0, 1fr)); gap: 0; flex: none; padding: 0; border-radius: 0; background: none !important; box-shadow: none !important; border-bottom: 1px solid var(--cx-line); margin: 0 0 4px; }
+#cnr-root .cx-downloads-tabs { --tabs: 5; }
+#cnr-root :is(.cnr-nav-tabs, .cx-downloads-tabs, .cx-source .cx-tabbar, .cnr-tabs) button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; height: auto; min-height: 0; padding: 9px 2px 8px; border-radius: 0; background: none !important; box-shadow: none !important; border-bottom: 2px solid transparent; margin-bottom: -1px; color: var(--cx-ink-2); font-size: 12px; font-weight: 500; white-space: nowrap; }
+#cnr-root :is(.cnr-nav-tabs, .cx-downloads-tabs, .cx-source .cx-tabbar, .cnr-tabs) button:hover { background: none; color: var(--cx-ink); }
+#cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria-pressed="true"], .cx-source .cx-tabbar button[aria-pressed="true"], .cnr-tabs button[data-active="true"]) { background: none !important; box-shadow: none !important; color: var(--cx-accent); font-weight: 600; border-bottom-color: var(--cx-accent); }
+#cnr-root :is(.cnr-nav-tabs, .cx-downloads-tabs, .cx-source .cx-tabbar, .cnr-tabs) .cx-icon { width: 18px; height: 18px; }
+#cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria-pressed="true"], .cx-source .cx-tabbar button[aria-pressed="true"], .cnr-tabs button[data-active="true"]) .cx-icon { color: var(--cx-accent); }
+
+#cnr-root .cx-source .cx-tabbar { --tabs: 2; margin-top: 2px; }
+#cnr-root .cx-source .cx-tabbar button:disabled { opacity: .4; }
+
+/* ===== Downloads: room between labels, rows and buttons ===== */
+#cnr-root #cnr-downloads .cnr-nav-meta { margin: 12px 2px 14px; line-height: 1.55; }
+#cnr-root #cnr-downloads .cx-dl-card .cx-book-head { padding: 16px 18px 6px; }
+#cnr-root #cnr-downloads .cx-dl-card .cx-book-body { gap: 14px; padding: 4px 18px 18px; }
+#cnr-root #cnr-downloads .cx-dl-map .cx-dl-legend { gap: 8px 18px; margin-top: 6px; }
+#cnr-root #cnr-downloads .cx-dl-map .cx-dl-legend .cx-dl-hint { margin: 6px 0 2px; line-height: 1.6; }
+#cnr-root #cnr-downloads .cx-dl-pager { margin: 4px 0 6px; }
+#cnr-root #cnr-downloads .cx-dl-lanes { gap: 8px; margin-top: 4px; }
+#cnr-root #cnr-downloads .cx-dl-choose { gap: 14px; padding-top: 10px; border-top: 1px solid var(--cx-line); }
+#cnr-root #cnr-downloads .cx-dl-choose > b { margin-bottom: 0; }
+#cnr-root #cnr-downloads .cx-dl-choose .cx-chips { gap: 10px 8px; }
+#cnr-root #cnr-downloads .cx-dl-choose .cx-export-range { gap: 10px; }
+#cnr-root #cnr-downloads .cx-dl-want { padding-block: 14px; gap: 14px; }
+#cnr-root #cnr-downloads .cx-dl-plan .cx-narr-status { margin-top: 6px; }
+#cnr-root #cnr-downloads .cx-dl-plan .cx-narr-summary { margin: 6px 0 0; }
+#cnr-root #cnr-downloads .cx-dl-plan .cx-chips { margin-top: 2px; }
+#cnr-root #cnr-downloads .cx-dl-chapters .cx-book-head small { margin-top: 2px; line-height: 1.5; }
+#cnr-root #cnr-downloads .cx-dl-chapters .cx-chips { margin-block: 4px 6px; }
+#cnr-root #cnr-downloads .cx-dl-chapters .cx-narr-list { margin-top: 8px; }
+#cnr-root #cnr-downloads .cx-downloads-heading { margin: 26px 2px 10px; }
+#cnr-root #cnr-downloads .cx-downloads-heading, #cnr-root #cnr-downloads .cnr-nav-list > h3.cx-downloads-heading { margin: 26px 2px 10px; font-size: 12px; font-weight: 600; color: var(--cx-accent); }
+/* The one-line description under the Downloads tabs was pinned and took room on every tab; the tabs and sections say it already. */
+#cnr-root #cnr-downloads > .cnr-nav-meta { display: none; }
+
+/* ===== The scrollbar sits on the panel's outer edge in every panel (it was inset 16px in Settings and Bilibili sync) ===== */
+#cnr-root #cnr-typography-panel .cnr-settings-content { margin-right: -10px; padding-right: 10px; }
+#cnr-root #cnr-bili-panel .bs-scroll { margin-right: -16px; padding-right: 6px; }
+/* The card under the source switch sits as far below it in Settings and the Listening menu as in Bilibili sync */
+#cnr-root :is(#cnr-typography-panel, .cx-popover) .cx-source ~ .cx-row.bs-status { margin-top: 10px; }
+
+/* ===== History: the same quiet look as Downloads and Settings ===== */
+#cnr-root #cnr-navigation .cnr-nav-meta { margin: 10px 2px 2px; color: var(--cx-ink-2); font-size: 12.5px; }
+#cnr-root #cnr-navigation .cx-nav-tools:has(.cx-seg) { padding: 4px 0 6px; }
+#cnr-root #cnr-navigation .cx-nav-tools .cx-seg { width: 100%; }
+#cnr-root #cnr-navigation .cx-nav-tools .cx-seg button { flex: 1; }
+#cnr-root #cnr-navigation .cnr-nav-list > .cx-history-hint { margin: 4px 2px 14px; font-size: 12.5px; line-height: 1.6; }
+#cnr-root #cnr-navigation .cx-book-card { margin: 0 0 14px; border-radius: 18px; background: var(--cx-card); border-color: color-mix(in srgb, var(--cx-ink) 9%, transparent); }
+#cnr-root #cnr-navigation .cx-book-card.open { border-color: color-mix(in srgb, var(--cx-ink) 9%, transparent); }
+#cnr-root #cnr-navigation .cx-book-head { padding: 16px 44px 14px 16px; gap: 14px; }
+#cnr-root #cnr-navigation .cx-book-head .cx-book-title { font-size: 17px; font-weight: 700; }
+#cnr-root #cnr-navigation .cx-book-head span { font-size: 13px; }
+#cnr-root #cnr-navigation .cx-book-head small { font-size: 12px; line-height: 1.5; }
+#cnr-root #cnr-navigation .cx-book-body { padding: 0 16px 14px; border-top: 1px solid var(--cx-line); }
+#cnr-root #cnr-navigation .cx-book-body > .cx-chips { gap: 8px; padding: 14px 0 8px; }
+#cnr-root #cnr-navigation .cx-book-chapters { margin: 6px 0 0; padding-left: 0; border-left: 0; }
+#cnr-root #cnr-navigation .cx-book-chapters .cnr-saved-row { padding: 12px 0 12px; gap: 5px; border-bottom: 1px solid var(--cx-hair, var(--cx-line)); }
+#cnr-root #cnr-navigation .cx-book-chapters .cnr-saved-row:last-child { border-bottom: 0; }
+#cnr-root #cnr-navigation .cx-book-chapters .cnr-saved-row > .cnr-nav-entry { padding-left: 0; }
+#cnr-root #cnr-navigation .cx-book-chapters .cx-history strong { font-size: 14.5px; font-weight: 500; }
+#cnr-root #cnr-navigation .cx-book-chapters .cx-history span { font-size: 12.5px; }
+#cnr-root #cnr-navigation .cx-history i { height: 3px; }
+#cnr-root #cnr-navigation .cx-book-chapters .cx-history small { font-size: 12px; }
+
+/* Loading: a small spinner by the map's title, and the Voice rows are dimmed until the saved voice is worked out */
+#cnr-root .cx-dl-card .cx-book-words { position: relative; }
+#cnr-root .cx-dl-map .cx-dl-spin { position: absolute; right: -2px; top: 4px; width: 16px; height: 16px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--cx-ink) 18%, transparent); border-top-color: var(--cx-accent); animation: cx-dl-spin .8s linear infinite; }
+#cnr-root .cx-dl-map.loading :is(.cx-dl-lane.cx-dl-voice .cx-dl-cells, .cx-dl-strip.cx-dl-voice) { opacity: .5; transition: opacity .2s; }
+@keyframes cx-dl-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { #cnr-root .cx-dl-map .cx-dl-spin { animation-duration: 2.4s; } }
+
+/* Theme cards are the theme in miniature: the reading page (with the marked word) beside the controls panel (accent and quiet lines). Five to a row. */
+#cnr-root .cx-themes { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px 6px; }
+#cnr-root .cx-theme { gap: 5px; padding: 2px 0; font-size: 11px; }
+#cnr-root .cx-theme-sample { display: grid; grid-template-columns: 1.15fr 1fr; place-items: stretch; height: 46px; padding: 0; overflow: hidden; border-radius: 10px; font: 16px/1 var(--font); white-space: nowrap; }
+#cnr-root .cx-theme-sample::before, #cnr-root .cx-theme-sample::after { content: none; }
+#cnr-root .cx-theme-page { display: flex; align-items: center; justify-content: center; }
+#cnr-root .cx-theme-page mark { color: inherit; padding: 2px 1px; border-radius: 3px; }
+#cnr-root .cx-theme-ui { display: flex; flex-direction: column; justify-content: center; gap: 5px; padding: 0 9px; }
+#cnr-root .cx-theme-ui i { display: block; height: 4px; border-radius: 3px; }
+@media (max-width: 575px) { #cnr-root .cx-themes { gap: 6px 4px; } #cnr-root .cx-theme-sample { font-size: 14px; height: 42px; } #cnr-root .cx-theme-ui { padding: 0 6px; } }
+
+/* The Bilibili card keeps the width of the tabs above it, with or without a scrollbar. */
+#cnr-root #cnr-bili-panel .bs-scroll { scrollbar-gutter: stable; }
+#cnr-root .cx-dl-jump input[type="range"] { margin: 6px 0 2px; }
+#cnr-root .cx-dl-jump { padding-bottom: 10px; }
+
+/* Appearance: one live preview of the chosen theme and font, drawn on an opaque page so nothing shows through it. */
+#cnr-root .cx-preview { display: grid; gap: 2px; margin: 4px 0 10px; padding: 12px 16px; border-radius: 12px; border: 1px solid var(--cx-line); isolation: isolate; backdrop-filter: none; text-align: left; overflow: hidden; }
+#cnr-root .cx-preview > span { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; line-height: 1.7; white-space: nowrap; }
+#cnr-root .cx-preview > span > b { flex: none; font: 600 11px/1 system-ui, sans-serif; opacity: .65; }
+#cnr-root .cx-preview mark { color: inherit; border-radius: 3px; padding: 0 2px; }
+
+/* Theme tiles: room around each so the selection ring is never clipped, and more air between them. */
+#cnr-root .cx-themes { gap: 18px 12px; padding: 8px 5px 14px; }
+#cnr-root .cx-theme { gap: 8px; padding: 0; }
+#cnr-root .cx-theme-sample { height: 48px; }
+#cnr-root .cx-preview { margin: 6px 0 14px; padding: 14px 18px; }
+@media (max-width: 520px) { #cnr-root .cx-themes { gap: 14px 8px; padding-inline: 4px; } }
+
+/* Theme pickers: small couplet cards, letter tiles and the wide couplet card. */
+#cnr-root .cx-card { display: flex; flex-direction: column; gap: 3px; width: 100%; box-sizing: border-box; padding: 9px 4px 8px; border: 1px solid var(--cx-line); border-radius: 10px; font: 12px/1.45 var(--font); text-align: center; white-space: nowrap; }
+#cnr-root .cx-card-back { display: block; margin-inline: 2px; padding: .05em .1em; border-radius: .16em; }
+#cnr-root .cx-card > i { display: block; width: 60%; height: 4px; margin: 3px auto 0; border-radius: 2px; }
+#cnr-root .cx-card span span { border-radius: .08em; }
+#cnr-root .cx-theme[aria-pressed="true"] .cx-card { outline: 2px solid var(--cx-accent); outline-offset: 2px; }
+#cnr-root .cx-theme-letter { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; height: 52px; grid-template-columns: none; font: 20px/1 var(--font); }
+#cnr-root .cx-theme-letter::after { display: none; }
+#cnr-root .cx-theme-letter > i { display: block; width: 22px; height: 3px; border-radius: 2px; }
+#cnr-root .cx-couplet { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 12px; padding: 18px 20px; border: 1px solid var(--cx-line); border-radius: 14px; text-align: center; line-height: 1.5; font-family: var(--font); isolation: isolate; backdrop-filter: none; }
+#cnr-root .cx-couplet-back { display: inline-block; padding: .09em .3em; border-radius: .16em; }
+#cnr-root .cx-couplet-back > span { border-radius: .08em; }
+#cnr-root .cx-theme[aria-pressed="true"] > span:last-child { color: var(--cx-ink); font-weight: 600; }
+#cnr-root .cx-themes { container-type: inline-size; }
+#cnr-root .cx-card { font-size: clamp(8px, 2.6cqw, 12px); padding-inline: 2px; overflow: hidden; }
+
+/* Tab strips: as before, minus the line under the open tab. It is told apart by its accent colour and weight. */
+html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria-pressed="true"], .cnr-tabs button[data-active="true"]) { border-bottom-color: transparent !important; }
+
+/* Switches: one shape everywhere. Colour may differ, size and radius do not. (Tab strips are not switches.) */
+#cnr-root .cx-seg:not(.cx-tabbar):not(.cx-downloads-tabs), #cnr-root .cx-source .cx-seg:not(.cx-tabbar) { display: flex; gap: 3px; padding: 3px; border-radius: 12px; box-shadow: none; }
+#cnr-root .cx-seg:not(.cx-tabbar):not(.cx-downloads-tabs) button, #cnr-root .cx-source .cx-seg:not(.cx-tabbar) button { display: flex; align-items: center; justify-content: center; gap: 6px; flex: 1 1 0; min-width: 0; height: 36px; min-height: 36px; padding: 0 10px; border-radius: 9px; font-size: 13px; font-weight: 500; line-height: 1; white-space: nowrap; }
+#cnr-root .cx-seg:not(.cx-tabbar):not(.cx-downloads-tabs) button[aria-pressed="true"], #cnr-root .cx-source .cx-seg:not(.cx-tabbar) button[aria-pressed="true"] { font-weight: 600; }
+#cnr-root .cx-seg:not(.cx-tabbar):not(.cx-downloads-tabs) .cx-icon, #cnr-root .cx-source .cx-seg:not(.cx-tabbar) .cx-icon { width: 16px; height: 16px; flex: none; }
+
+/* One ring for everything that is waiting, the same as the Downloads list. */
+@keyframes cx-spin { to { transform: rotate(360deg); } }
+#cnr-root .pending::before, #cnr-root button.pending::before { content: ""; display: inline-block; flex: none; width: 16px; height: 16px; margin-right: 8px; vertical-align: -3px; box-sizing: border-box; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--cx-ink) 18%, transparent); border-top-color: var(--cx-accent); animation: cx-spin .8s linear infinite; }
+@media (prefers-reduced-motion: reduce) { #cnr-root .pending::before { animation-duration: 2.4s; } }
+
+/* The in-panel colour picker. */
+#cnr-root .cx-color-row { flex-wrap: wrap; }
+#cnr-root .cx-swatch { width: 30px; height: 30px; flex: none; padding: 0; border-radius: 9px; border: 0; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cx-ink) 25%, transparent); cursor: pointer; }
+#cnr-root .cx-colorpad { flex: 0 0 100%; display: flex; flex-direction: column; gap: 10px; padding: 10px 0 4px; box-sizing: border-box; }
+#cnr-root .cx-colorfield { position: relative; width: 100%; aspect-ratio: 256 / 100; border-radius: 10px; overflow: hidden; touch-action: none; cursor: crosshair; box-shadow: inset 0 0 0 1px var(--cx-line); }
+#cnr-root .cx-colorfield canvas { display: block; width: 100%; height: 100%; }
+#cnr-root .cx-colorfield i { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.5), 0 1px 4px rgba(0,0,0,.4); pointer-events: none; }
+#cnr-root .cx-hue { -webkit-appearance: none; appearance: none; width: 100%; height: 14px; border-radius: 7px; background: linear-gradient(90deg, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00); outline: 0; }
+#cnr-root .cx-hue::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; border-radius: 50%; background: #fff; border: 2px solid rgba(0,0,0,.45); }
+#cnr-root .cx-hue::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: #fff; border: 2px solid rgba(0,0,0,.45); }
+
+/* Only the small preview animates when a theme is chosen: its colours ease over, and the couplet settles in. */
+#cnr-root .cx-couplet, #cnr-root .cx-couplet * { transition: color .28s ease, background-color .28s ease, text-shadow .28s ease, border-color .28s ease; }
+
+
+/* Contents: a chapter number and a title, flat rows, the open chapter picked out by a soft tint. */
+#cnr-root #cnr-navigation .cnr-nav-row + .cnr-nav-row { margin-top: 2px; }
+#cnr-root .cnr-nav-entry.cx-toc-row { align-items: baseline; gap: 12px; padding: 11px 12px; border-radius: 12px; }
+#cnr-root .cnr-nav-entry > span.cx-toc-no { flex: none; min-width: 3.4em; color: var(--cx-ink-2); font: 500 12.5px/1.5 var(--cx-ui-font); font-variant-numeric: tabular-nums; }
+#cnr-root .cnr-nav-entry > .cx-toc-title { text-align: left; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#cnr-root .cnr-nav-row.current .cnr-nav-entry { box-shadow: none; background: color-mix(in srgb, var(--cx-accent) 14%, transparent); }
+#cnr-root .cnr-nav-row.current .cx-toc-no { color: var(--cx-accent); font-weight: 650; }
+#cnr-root .cnr-nav-row.visited:not(.current) .cx-toc-title { color: var(--cx-ink-2); }
+
+/* Chapters under a book: the same inner spacing on every row, so the hover tint has room around the text and the delete button sits level with the title. */
+#cnr-root #cnr-navigation .cx-book-body > .cx-chips { padding: 14px 0 6px; }
+#cnr-root #cnr-navigation .cx-book-chapters { margin: 10px -4px 0; }
+#cnr-root #cnr-navigation .cx-book-chapters .cnr-saved-row .cnr-nav-entry:hover { background: transparent; }
+#cnr-root #cnr-navigation .cx-book-chapters .cnr-saved-row { position: relative; padding: 12px 14px; border-radius: 12px; }
+#cnr-root #cnr-navigation .cx-book-chapters .cnr-saved-row:hover { background: var(--cx-hover); border-bottom-color: transparent; }
+#cnr-root #cnr-navigation .cx-book-chapters .cnr-saved-row > .cnr-nav-delete { top: 12px; right: 8px; }
+#cnr-root #cnr-navigation .cx-book-chapters .cnr-saved-row > .cnr-nav-entry { padding-right: 44px; }
+
+/* One look for a chapter row in History, whether it sits in a book card or in the By day list. */
+#cnr-root #cnr-navigation .cnr-saved-row:not(.cx-book), #cnr-root #cnr-navigation .cx-book-chapters .cnr-saved-row { position: relative; padding: 12px 14px; gap: 5px; border-radius: 12px; }
+#cnr-root #cnr-navigation .cnr-saved-row:not(.cx-book) > .cnr-nav-entry { padding: 0 44px 0 0; font-weight: 500; }
+#cnr-root #cnr-navigation .cnr-saved-row:not(.cx-book) > .cnr-nav-entry strong { font-size: 14.5px; font-weight: 500; }
+#cnr-root #cnr-navigation .cnr-saved-row:not(.cx-book) > small { padding: 0 44px 0 0; }
+#cnr-root #cnr-navigation .cnr-saved-row:not(.cx-book):hover { background: var(--cx-hover); border-bottom-color: transparent; }
+#cnr-root #cnr-navigation .cnr-saved-row:not(.cx-book) .cnr-nav-entry:hover { background: transparent; }
+#cnr-root #cnr-navigation .cnr-saved-row:not(.cx-book) > .cnr-nav-delete { top: 12px; right: 8px; }
+
+
+/* Every card in Downloads is the same card: bordered, its title in the ink colour. */
+#cnr-root #cnr-downloads .cx-dl-card:not(.cx-dl-map):not(.cx-dl-plan) .cx-book-title { font-size: 16px; font-weight: 650; color: var(--cx-ink); }
+#cnr-root #cnr-downloads .cx-dl-card { margin: 0 0 12px; }
+
+/* Listening panel: sized to its contents, never a scrollbar, and nothing touching. */
+#cnr-root #cx-listen { height: auto; max-height: calc(100dvh - 24px); overflow: hidden; }
+#cnr-root #cx-listen > .cx-popover-body { flex: 0 1 auto; overflow-y: auto; scrollbar-width: none !important; scrollbar-gutter: auto !important; margin-right: 0; padding-bottom: 4px; gap: 8px; -webkit-mask-image: none; mask-image: none; }
+#cnr-root #cx-listen > .cx-popover-body::-webkit-scrollbar { display: none !important; width: 0 !important; }
+#cnr-root #cx-listen .cx-row { padding: 4px 0; }
+#cnr-root #cx-listen .cx-sleep { gap: 8px; padding-block: 8px; }
+#cnr-root #cx-listen .cx-actions { gap: 10px; padding-top: 10px; margin-top: 4px; }
+#cnr-root #cx-listen .bs-status { margin-block: 4px; }
+#cnr-root .cx-ui .cx-stack > input[type="text"], #cnr-root .cx-ui .cx-stack > select { width: 100%; }
+#cnr-root .cx-ui .cx-stack { gap: 10px; }
+/* Vertical text scrolls sideways: the soft glow behind the text is repainted on every scroll step, so it is kept light here. */
+#cnr-root#cnr-root[data-orientation="vertical"][data-tone="light"] #cnr-content { text-shadow: var(--text-shadow), 0 0 6px color-mix(in srgb, var(--bg) calc(var(--text-glow, .5) * 100%), transparent); will-change: scroll-position; }
+#cnr-root[data-orientation="vertical"] #cnr-content { will-change: scroll-position; overscroll-behavior-x: contain; }
 
 `;
 
@@ -8655,6 +9872,7 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         root.id = "cnr-root";
         root.dataset.chrome = "on";
         st.root = root;
+        typingGuard(root);
 
         const content = el("main");
         content.id = "cnr-content";
@@ -8683,6 +9901,16 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         annotationObserver?.disconnect();
         annotationObserver = new MutationObserver(scheduleAnnotationRefresh);
         annotationObserver.observe(st.content, { childList: true, subtree: true, characterData: true });
+
+        // The drawn page surfaces need the spread gutter; the engine keeps it on the content.
+        try {
+            const mirrorGutter = () => {
+                const g = st.content.style.getPropertyValue("--leaf-gap");
+                if (g) root.style.setProperty("--page-gutter", g);
+            };
+            new MutationObserver(mirrorGutter).observe(st.content, { attributes: true, attributeFilter: ["style"] });
+            mirrorGutter();
+        } catch (e) { /* the surface just keeps its default gutter */ }
 
         applySettings();
         aiStart();
@@ -8860,13 +10088,17 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         root.querySelector(".cx-load-error")?.remove();
 
         if (location.hostname.endsWith("novel543.com") && location.pathname.endsWith("/dir")) {
-            const chapterLinks = [...document.querySelectorAll("a[href]")].filter(a => {
-                const link = urlOf(a.getAttribute("href"), currentUrl);
-                return validChapter(link) && /^第\s*\d+\s*章/.test(clean(a.textContent));
-            });
-            const firstChapter = chapterLinks.find(a => /^第\s*1\s*章/.test(clean(a.textContent)));
-            if (!firstChapter) return showLoadError("No chapter links found in directory");
-            url = urlOf(firstChapter.getAttribute("href"), currentUrl);
+            // The first chapter is the lowest-numbered one on the page ("第1章", "第一節", "001 初生"), else the first chapter link in order.
+            const links = [...document.querySelectorAll("a[href]")].map(a => ({ link: urlOf(a.getAttribute("href"), currentUrl), title: clean(a.textContent) }))
+                .filter(x => x.link && validChapter(x.link) && navBookKey(x.link) === navBook && x.title.length < 180);
+            const numbered = links.filter(x => Number.isFinite(navNumber(x.title))).sort((a, b) => navNumber(a.title) - navNumber(b.title));
+            let first = numbered[0] || links[0];
+            if (!first) {
+                // Nothing readable on the page: start from the earliest chapter saved on this device.
+                try { const saved = (await appIndex(appHash(navBook))).sort((a, b) => a.n - b.n)[0]; if (saved) first = { link: saved.url }; } catch { }
+            }
+            if (!first) return showLoadError("No chapter links found in directory");
+            url = first.link;
             initial = false;
         }
 
@@ -8923,15 +10155,42 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         ['play','Play / pause narration',['space','k'],'播放／暫停'], ['clock','Show / hide clock',['h'],'顯示／隱藏時鐘'],
         ['settings','Open / close settings',['t'],'開啟／關閉設定'], ['orientation','Switch orientation',['o'],'切換方向'],
         ['pagination','Switch reading mode',['p'],'切換閱讀模式'], ['slower','Decrease narration speed',['['],'減速'], ['faster','Increase narration speed',[']'],'加速'],
-        ['returnPlayback','Return to playback',['r'],'回到朗讀位置'], ['audioNavigator','Bilibili sync panel',['shift+a'],'Bilibili 同步面板'], ['audioSource','Switch audio source',['a'],'切換音訊來源'], ['annotations','Open notes',['n'],'開啟批註'], ['toc','Table of contents',['c'],'目錄'], ['bookmark','Toggle bookmark',['b'],'切換書籤'], ['bookmarks','Open bookmarks',['shift+b'],'開啟書籤'], ['fullscreen','Toggle fullscreen',['f'],'全螢幕'],
-        ['chapterPrevious','Previous chapter',['j'],'上一章'], ['chapterNext','Next chapter',['l'],'下一章'],
+        ['returnPlayback','Return to playback',['r'],'回到朗讀位置'], ['audioNavigator','Bilibili sync panel',['shift+a'],'Bilibili 同步面板'], ['audioSource','Switch between text-to-speech and Bilibili audio',['a'],'切換語音朗讀／Bilibili 音訊'], ['annotations','Open notes',['n'],'開啟批註'], ['toc','Table of contents',['c'],'目錄'], ['bookmark','Toggle bookmark',['b'],'切換書籤'], ['bookmarks','Open bookmarks',['shift+b'],'開啟書籤'], ['fullscreen','Toggle fullscreen',['f'],'全螢幕'],
+        ['chapterPrevious','Previous chapter',['j',','],'上一章'], ['chapterNext','Next chapter',['l','.'],'下一章'], ['theme','Next theme',['shift+t'],'下一個主題'],
         ['replay','Replay sentence',['s'],'重播本句'], ['mute','Mute / unmute',['m'],'靜音'],
         ['find','Search in text',['/'],'搜尋內文'], ['display','Display options',['d'],'顯示選項'],
         ['controls','Show / hide controls',['u'],'顯示／隱藏控制列'], ['expand','Sentence panel',['e'],'句子面板'],
         ['autoscroll','Hands-free reading',['g'],'自動閱讀'], ['sleep','Sleep timer',['z'],'睡眠定時'], ['history','Reading history',['shift+h'],'閱讀紀錄'],
+        ['downloads','Downloads for offline use',['shift+d'],'離線下載'], ['listening','Listening options',['shift+l'],'聆聽選項'],
+        ['speedMenu','Narration speed menu',['shift+s'],'朗讀速度選單'], ['anchor','Sync to the line I hear (Bilibili)',['shift+r'],'同步到我聽到的句子'],
+        ['companion','Comic pictures panel',['i'],'漫畫配圖面板'], ['textLayout','Switch between classic and cinematic',['shift+c'],'切換經典／電影字幕版型'], ['activity','Activity: everything running, and a log',['shift+q'],'活動：進行中的工作與紀錄'], ['companionPics','Show / hide comic pictures in the text',['shift+i'],'顯示／隱藏文字中的配圖'],
+        ['sizeDown','Smaller text',['-'],'縮小文字'], ['sizeUp','Larger text',['='],'放大文字'],
         ['command','Find an action',[';'],'尋找功能'], ['help','Shortcuts and gestures',['shift+?','?'],'快捷鍵說明'],
+        ['toc','Contents',['c'],'目錄'], ['bookmark','Bookmark this spot',['b'],'加入書籤'], ['bookmarks','Bookmarks',['shift+b'],'書籤列表'],
+        ['annotations','Highlights and notes',['n'],'標記與批註'], ['fullscreen','Full screen',['f'],'全螢幕'],
         ['close','Close panel / reader',['escape'],'關閉面板／閱讀器']
     ];
+    // The same groups are used by the Keyboard settings and the help dialog.
+    const shortcutGroups = [
+        ['Narration', '朗讀', ['play','previous','next','replay','slower','faster','speedMenu','mute','listening','sleep','autoscroll','returnPlayback']],
+        ['Text-to-speech or Bilibili audio', '語音朗讀或 Bilibili 音訊', ['audioSource','audioNavigator','anchor']],
+        ['Moving through the book', '瀏覽書籍', ['chapterPrevious','chapterNext','pagePrevious','pageNext','toc','find','bookmark','bookmarks','annotations','history']],
+        ['Display', '顯示', ['settings','display','orientation','pagination','sizeDown','sizeUp','clock','controls','expand','fullscreen','theme']],
+        ['Comic pictures', '漫畫配圖', ['companion','companionPics','textLayout']],
+        ['Offline', '離線', ['downloads','activity']],
+        ['Anywhere', '任何時候', ['command','help','close']]
+    ];
+    function shortcutsGrouped() {
+        const seen = new Set(), out = [];
+        for (const [title, zh, ids] of shortcutGroups) {
+            const defs = ids.map(id => shortcutDefinitions.find(d => d[0] === id)).filter(Boolean);
+            defs.forEach(d => seen.add(d[0]));
+            if (defs.length) out.push([nt(title, zh), defs]);
+        }
+        const rest = shortcutDefinitions.filter(d => !seen.has(d[0]));
+        if (rest.length) out.push([nt('Other', '其他'), rest]);
+        return out;
+    }
     function bindingsFor(id) {
         const custom=cfg.shortcutBindings?.[id];
         if (Array.isArray(custom)) return custom.filter(x=>typeof x==='string');
@@ -8951,6 +10210,19 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
     }
 
     let pinchTimer=0, pinchSize=null, pinchAnchor=null;
+    // Vertical text scrolls sideways. A mouse wheel only sends up/down, which the browser turns into a slow, stepped sideways scroll,
+    // so it is applied directly here (batched once per frame) and moves as fast as horizontal text does.
+    let wheelLeft=0,wheelFrame=0;
+    window.addEventListener('wheel',e=>{
+        const box=st.content;
+        if(!st.active||cfg.orientation!=='vertical'||cfg.navigation==='paginated'||e.ctrlKey||e.metaKey||e.defaultPrevented||!box||!st.root?.contains(e.target))return;
+        if(e.target.closest?.('.cx-ui,input,textarea,select,#cnr-companion,#cnr-activity,.cx-drawer'))return;
+        if(Math.abs(e.deltaY)<=Math.abs(e.deltaX)||box.scrollWidth<=box.clientWidth)return;
+        e.preventDefault();
+        wheelLeft+=-e.deltaY*(e.deltaMode===1?40:e.deltaMode===2?box.clientWidth:1.4);
+        if(wheelFrame)return;
+        wheelFrame=requestAnimationFrame(()=>{wheelFrame=0;const d=wheelLeft;wheelLeft=0;box.scrollBy({left:d,behavior:'instant'});});
+    },{passive:false});
     window.addEventListener('wheel',e=>{
         if(!st.active||!document.fullscreenElement||!cfg.fullscreenPinch||!e.ctrlKey||e.metaKey||!st.root?.contains(e.target)||e.target.closest?.('.cx-ui,input,textarea,select'))return;
         e.preventDefault();e.stopImmediatePropagation();
@@ -8991,7 +10263,8 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
 
     function shortcutAction(id) {
         const actions = {
-            returnPlayback: returnToPlayback,
+            returnPlayback: () => { returnToPlayback(); compLocate(); },
+            textLayout: () => { if (cfg.navigation === 'paginated') { setStatus(nt('Cinematic layout is for scrolling; pages always use the classic layout', '電影字幕版型僅適用於捲動模式；分頁固定使用經典版型')); return; } const next = cfg.textLayout === 'transcript' ? 'classic' : 'transcript'; setSetting('textLayout', next); setStatus(next === 'transcript' ? nt('Cinematic layout', '電影字幕版型') : nt('Classic layout', '經典版型')); },
             audioNavigator: () => { if (!bsOn) bsToggle(); bsPanel(); },
             audioSource: bsToggle,
             previous: previousSentence,
@@ -9007,6 +10280,9 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
             bookmarks: () => navOpen('marks'),
             history: () => navOpen('recent'),
             find: () => navOpen('search', true),
+            companion: toggleCompanion,
+            companionPics: togglePicsInText,
+            activity: actOpen,
             orientation: () => switchOrientation(cfg.orientation === 'vertical' ? 'horizontal' : 'vertical'),
             pagination: () => switchNavigation(cfg.navigation === 'paginated' ? 'continuous' : 'paginated'),
             slower: () => { setSpeed(Number(cfg.speed) - 0.1); setStatus(nt('Speed ', '速度 ') + formatSpeed()); },
@@ -9020,9 +10296,16 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
             expand: toggleExpanded,
             autoscroll: toggleAutoScroll,
             sleep: () => { showChrome(); sleepMenu(ui.refs.listening); },
+            downloads: toggleDownloads,
+            listening: () => { showChrome(); listenMenu(ui.refs.listening); },
+            speedMenu: () => { showChrome(); if (bsOn) setStatus(nt('Speed follows the video while Bilibili audio is on', '使用 Bilibili 音訊時速度由影片決定')); else speedMenu(ui.refs.speed); },
+            anchor: () => { if (!bsOn) { setStatus(nt('Turn on Bilibili audio first (A)', '請先開啟 Bilibili 音訊（A）')); return; } bsArmAnchor(); },
+            sizeDown: () => { cfg.size = Math.max(14, Number(cfg.size) - 1); applySettings(); setStatus(nt('Text size ', '文字大小 ') + cfg.size); },
+            sizeUp: () => { cfg.size = Math.min(56, Number(cfg.size) + 1); applySettings(); setStatus(nt('Text size ', '文字大小 ') + cfg.size); },
             command: openCommands,
             help: openHelp,
             fullscreen: toggleFullscreen,
+            theme: () => { const keys = Object.keys(themePalettes), at = keys.indexOf(cfg.themePreset), next = keys[(at + 1) % keys.length]; applyTheme(next); setStatus(nt('Theme: ', '主題：') + themeName(next)); },
             close: closeTopLayer
         };
         return actions[id];
@@ -9045,6 +10328,18 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
             if (type === 'keyup') ownedKeys.delete(event.code);
         }, true);
     }
+    // Typing in the reader's own fields (search, find, rename, the page box…) must not reach the website: many novel sites turn
+    // letters and arrows into "previous / next chapter". The keys stop at the reader's own root element, before the page's own listeners
+    // on the page body, the document and the window, while the field itself and the reader's capture handlers have already seen them.
+    function typingGuard(root) {
+        for (const type of ['keydown', 'keyup', 'keypress']) {
+            root.addEventListener(type, event => {
+                if (!st.active || (type === 'keydown' && event.key === 'Escape')) return;
+                const target = event.target instanceof Element ? event.target : null;
+                if (target?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[data-cx-keys]')) event.stopPropagation();
+            });
+        }
+    }
     const siteKeyHandlers = [];
     function silenceSiteKeys() {
         if (siteKeyHandlers.length) return;
@@ -9059,12 +10354,21 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         ownedKeys.clear();
     }
 
+    function toggleDownloads() {
+        const panel = st.root?.querySelector('#cnr-downloads');
+        if (panel?.classList.contains('open')) { panel.classList.remove('open'); showChrome(); return; }
+        downloadsOpen('text');
+    }
+
     window.addEventListener('keydown', event => {
         if (!st.active || event.isComposing) return;
         // A website that already claimed an arrow or page key must not stop the reader from using it.
         if (event.defaultPrevented && !/^(Arrow|Page|Home$|End$| $)/.test(event.key)) return;
         if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'k') {
             event.preventDefault(); event.stopImmediatePropagation(); openCommands(); return;
+        }
+        if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'd') {
+            event.preventDefault(); event.stopImmediatePropagation(); toggleDownloads(); return;
         }
         if (event.ctrlKey || event.altKey || event.metaKey) return;
         const target = event.target instanceof Element ? event.target : null;
@@ -9084,8 +10388,10 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         if (event.code === 'Space' && target?.closest('button,summary,a') && target.matches(':focus-visible')) return;
         const root = st.root;
         const panelOpen = root.querySelector('#cnr-typography-panel.open');
-        if (panelOpen && !['close','settings','play','slower','faster','mute','command','help'].includes(key)) return;
-        if (root.querySelector('#cx-command,#cx-help') && !['close','command','help'].includes(key)) return;
+        // A panel key opens its panel even while another is open: the old one closes first.
+        const panelKeys = ['settings','toc','annotations','bookmarks','history','find','downloads','audioNavigator','display','listening','command','help','close'];
+        if (panelOpen && ![...panelKeys,'play','slower','faster','mute'].includes(key)) return;
+        if (root.querySelector('#cx-command,#cx-help') && !panelKeys.includes(key)) return;
         const action = shortcutAction(key);
         if (!action) return;
         event.preventDefault(); event.stopImmediatePropagation();
@@ -9491,7 +10797,27 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         return { key: bv + ":" + part, url: `https://www.bilibili.com/video/${bv}/?p=${part}` };
     }
 
+    // Switching to Bilibili audio keeps the reader on the line it was on and moves the audio there,
+    // instead of jumping the text to wherever the video happens to be.
+    let bsHome = -1, bsHold = false;
+    function bsStartAtHome(data) {
+        if (bsHome < 0) return false;
+        if (!data?.player || data.error || Date.now() - data.stamp > 45000) return true; // wait until the video reports in
+        const index = bsHome;
+        bsHome = -1;
+        if (!st.queue[index]) return false;
+        bsHold = true; // the text stays put while the line is searched for
+        bsSeekSentence(index).then(() => {
+            if (!bsOn || bsSeekPending || !bsHold) return;        // seeking now
+            if (st.root?.querySelector("#cnr-bili-panel .bs-result-list")) return; // a list of matches to choose from
+            showToast(nt("Could not find this line in the video. Staying here.", "在影片中找不到這一句，保持原位。"), "sync",
+                { label: nt("Follow the audio", "跟隨音訊"), run: () => { bsHold = false; bsLast = ""; bsIndex = -1; bsReceive(bsFresh()); } }, 12000);
+        });
+        return true;
+    }
+
     function bsResetPlace() {
+        bsHold = false; bsHome = -1;
         bsSeekSerial++; bsSeekPending = null; bsTrackCache = null;
         bsLast = ""; bsKey = ""; bsIndex = -1; bsFailures = 0;
     }
@@ -9532,10 +10858,11 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
     function bsAudioSwitch(parent) {
         const row = settingRow(parent, nt("Audio from", "音訊來源"), {}, "cx-stack cx-source");
         const group = el("div");
-        group.className = "cx-seg";
+        group.className = "cx-seg cx-tabbar";
         group.setAttribute("role", "group");
         group.setAttribute("aria-label", nt("Audio from", "音訊來源"));
         const choices = [[true, nt("Saved on this device", "已儲存"), "download", () => offlineUseSaved()], [false, nt("Live Bilibili tab", "即時 Bilibili"), "tv", bsUseLive]];
+        if (window.__cnrStandalone) choices.length = 1; // the app has only the audio saved on the device
         for (const [saved, label, name, run] of choices) {
             const b = button(group, "", run);
             b.insertAdjacentHTML("beforeend", icon(name));
@@ -9582,16 +10909,18 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
     function bsToggle() {
         if (bsOn && offline.on) offlineStop();
         if (bsOn) bsCommand("pause");
+        const home = !bsOn && cfg.biliStart !== "audio" && st.active && st.queue[st.index] ? st.index : -1;
         bsOn = !bsOn;
         bsResetPlace();
+        bsHome = home;
         clearAlignmentPaint();
         bsDisarm();
         if (bsOn) {
             cancelPlayback();
             st.playing = false;
             st.paused = false;
-            bsAdoptTab();
-            if (bsTarget()) bsCommand("ping");
+            if (window.__cnrStandalone) void offlineUseSaved(); // the app has no live video tab: play the saved audio
+            else { bsAdoptTab(); if (bsTarget()) bsCommand("ping"); }
         } else {
             st.playing = false;
             st.paused = false;
@@ -9839,6 +11168,8 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         selectControl(parent, nt("Highlight", "標記範圍"), "biliGranularity",
             [["sentence", nt("Sentence", "句子")], ["phrase", nt("Subtitle phrase", "字幕片段")], ["word", nt("Estimated word", "估計詞語")]],
             { apply: false, then: () => { clearAlignmentPaint(); bsLast = ""; } });
+        selectControl(parent, nt("When switching to Bilibili audio", "切換到 Bilibili 音訊時"), "biliStart",
+            [["keep", nt("Keep my place and move the audio", "保持我的位置，音訊跳到該句")], ["audio", nt("Follow wherever the audio is", "跟隨音訊目前位置")]], { apply: false });
         noteText(parent, nt("Lower the confidence if the reader often loses its place. Word timing is estimated.", "若經常跟丟，可降低信心值。詞語時間為估計值。"));
     }
 
@@ -9885,7 +11216,7 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         bsStatusCard(body, false);
 
         // Which video
-        const videoGroup = settingsGroup(body, nt("Live video", "即時影片"), { when: () => !offline.on });
+        const videoGroup = settingsGroup(body, nt("Live video", "即時影片"), { when: () => !offline.on && !window.__cnrStandalone });
         const linked = el("div");
         linked.className = "cx-row bs-linked";
         const linkedName = el("span");
@@ -10021,10 +11352,6 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
             [nt("Copy diagnostics", "複製診斷資料"), () => copyText(bsDiagnosticText())]
         ]);
 
-        const back = el("div");
-        back.className = "cx-row bs-back";
-        textButton(back, nt("Use text-to-speech instead", "改用語音朗讀"), () => { if (bsOn) bsToggle(); }, "quiet");
-        body.append(back);
 
         let tabsShown = null;
         panel._refresh = () => {
@@ -10067,6 +11394,13 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         trouble.parentElement.addEventListener("toggle", () => panel._refresh());
 
         st.root.append(panel);
+        pushUpdate();
+        const syncLayout = new MutationObserver(() => {
+            if (panel.isConnected) return;
+            syncLayout.disconnect();
+            pushUpdate();
+        });
+        syncLayout.observe(st.root, { childList: true });
         tuckScrollbar(scroller, panel);
         showChrome();
         for (const type of ["wheel", "touchstart", "touchmove", "touchend", "pointerdown", "pointerup"]) panel.addEventListener(type, e => e.stopPropagation(), { passive: true });
@@ -10151,10 +11485,10 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
 
     // ---------- Bilibili requests ----------
 
-    function offlineRequest(url, { range, type = "text" } = {}) {
+    function offlineRequest(url, { range, type = "text", method = "GET" } = {}) {
         return new Promise((resolve, reject) => {
             const handle = GM_xmlhttpRequest({
-                method: "GET", url, timeout: 60000, responseType: type,
+                method, url, timeout: 60000, responseType: type,
                 headers: { Referer: OFF_REFERER, ...(range ? { Range: `bytes=${range[0]}-${range[1]}` } : {}) },
                 onload: r => (r.status >= 200 && r.status < 300) ? resolve(r) : reject(Object.assign(Error("HTTP " + r.status), { status: r.status })),
                 onerror: r => reject(Error(r?.error || "Network error")),
@@ -10251,6 +11585,51 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         } finally { offline.running = false; offline.current = ""; offlineRender(true); }
     }
 
+    // ---------- Moving saved audio between devices as one file ----------
+    // A file is: 4 bytes (length of the description), the description (JSON: the saved part with its subtitles), then the audio.
+
+    async function offlineBuildPart(part) {
+        const chunks = await offlineChunks(part.id);
+        const head = new TextEncoder().encode(JSON.stringify({ format: "cnr-audio", v: 1, part }));
+        const lead = new Uint8Array(4);
+        new DataView(lead.buffer).setUint32(0, head.length);
+        const name = `${(part.title || "audio").replace(/[^\p{L}\p{N} ._-]/gu, "").slice(0, 60) || "audio"} P${part.page}.cnraudio`;
+        return { name, blob: new Blob([lead, head, ...chunks], { type: "application/octet-stream" }) };
+    }
+    async function offlineExportPart(part) {
+        const { name, blob } = await offlineBuildPart(part);
+        downloadFile(name, blob, "application/octet-stream");
+    }
+
+    // Audio that arrives by itself belongs to the app book with the same title, if there is one.
+    async function offlineLinkFor(part) {
+        try {
+            const title = String(part.novelTitle || "").trim();
+            const book = title && (await CNRDB.books()).find(b => b.title.trim() === title);
+            if (book) {
+                const key = navBookKey(new URL("b/" + encodeURIComponent(book.id) + "/" + (book.list[0]?.[0] ?? 1) + ".html", new URL("../../", location.href)).href);
+                return { novel: bookRegistry().index[key] || key, novelTitle: book.title };
+            }
+        } catch { }
+        return { novel: "", novelTitle: String(part.novelTitle || "") };
+    }
+
+    async function offlineImportFile(file, auto = false) {
+        const length = new DataView(await file.slice(0, 4).arrayBuffer()).getUint32(0);
+        let info;
+        try { info = JSON.parse(new TextDecoder().decode(await file.slice(4, 4 + length).arrayBuffer())); } catch { info = null; }
+        if (info?.format !== "cnr-audio" || !info.part?.id) throw Error(nt("not an audio file from this reader", "不是此閱讀器的音訊檔案"));
+        if (auto && (await offlineParts()).some(p => p.id === info.part.id && p.state === "done")) return null;
+        const part = { ...info.part, ...(auto ? await offlineLinkFor(info.part) : offlineNovel()), state: "downloading" };
+        await offlineDeletePart(part.id);
+        const start = 4 + length;
+        let n = 0;
+        for (let at = start; at < file.size; at += OFF_CHUNK, n++) await offlinePutChunk(part.id, n, file.slice(at, Math.min(file.size, at + OFF_CHUNK)));
+        Object.assign(part, { state: "done", chunks: n, bytes: file.size - start, size: part.size || file.size - start });
+        await offlinePutPart(part);
+        return part;
+    }
+
     function offlinePause() { offline.paused = true; offline.abort?.(); offlineRender(true); }
     function offlineCancelQueue() { offline.queue = []; offline.paused = true; offline.abort?.(); offlineRender(true); }
 
@@ -10293,7 +11672,14 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
             const probe = await fetchRange(0, 1);
             const header = String(probe.responseHeaders || "").match(/content-range:\s*bytes\s+\d+-\d+\/(\d+)/i);
             part.size = header ? Number(header[1]) : 0;
-            if (!part.size) throw Error("The audio server did not say how large the file is");
+            if (!part.size) {
+                // Some phones do not pass the response headers on; ask for the size another way.
+                try {
+                    const asked = await offlineRequest(stream.urls[urlAt % stream.urls.length], { method: "HEAD" });
+                    part.size = Number(/content-length:\s*(\d+)/i.exec(asked.responseHeaders || "")?.[1]) || 0;
+                } catch { /* reported below */ }
+            }
+            if (!part.size) throw Error("The audio server did not say how large the file is (headers: " + String(probe.responseHeaders || "none").replace(/\s+/g, " ").slice(0, 120) + ")");
         }
         part.mime = stream.mime;
         part.total = Math.ceil(part.size / OFF_CHUNK);
@@ -10522,14 +11908,84 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
     }
     const offlineEstimate = seconds => seconds * 8000; // about 64 kbit/s
 
+    // Look the book up on Bilibili by its title, like the comic finder does for 包子漫畫.
+    async function offlineFind() {
+        if (offline.finding) return;
+        offline.finding = true; offline.found = null; offline.findNote = "";
+        offlineRender(true);
+        try {
+            const title = bookTitle();
+            const j = await offlineJson("https://api.bilibili.com/x/web-interface/search/type?search_type=video&keyword=" + encodeURIComponent(title));
+            if (j.code !== 0) throw Error(j.code === -412 ? nt("Bilibili is asking for a pause. Try again in a minute, or paste the link.", "Bilibili 要求稍後再試。請稍候，或直接貼上連結。") : `Search API ${j.code}: ${j.message}`);
+            const key = bookTitleKey(title);
+            const clean = t => String(t || "").replace(/<[^>]*>/g, "").replace(/&amp;/g, "&").trim();
+            offline.found = (j.data?.result || []).filter(r => r.bvid).map(r => ({ bv: r.bvid, title: clean(r.title), author: clean(r.author), length: clean(r.duration) }))
+                .sort((x, y) => (bookTitleKey(y.title).includes(key)) - (bookTitleKey(x.title).includes(key)));
+        } catch (e) { offline.found = []; offline.findNote = nt("Bilibili could not be reached: ", "無法連到 Bilibili：") + (e.message || e); }
+        finally { offline.finding = false; offlineRender(true); }
+    }
+
     function renderOffline(list, meta) {
         if (!offline.loaded) { offlineRefresh(); meta.textContent = nt("Opening saved audio…", "正在開啟已儲存的音訊…"); return; }
         const done = offline.parts.filter(p => p.state === "done");
         const used = done.reduce((n, p) => n + (p.size || 0), 0);
         const free = offline.storage?.quota ? offline.storage.quota - (offline.storage.usage || 0) : 0;
-        meta.textContent = nt(`${plural(done.length, "part")} saved · ${offlineBytes(used)}`, `已儲存 ${done.length} 個分P · ${offlineBytes(used)}`) +
-            (free ? nt(` · about ${offlineBytes(free)} free for this site`, ` · 此網站約剩 ${offlineBytes(free)}`) : "");
-        list.append(Object.assign(el("p", nt("Save a Bilibili playlist's audio and subtitles into this browser, then listen with the novel highlighted — no internet needed. Saved audio belongs to this website only.", "把 Bilibili 播放清單的音訊與字幕存進此瀏覽器，之後不需網路也能邊聽邊看高亮。已儲存的音訊只屬於此網站。")), { className: "cx-history-hint" }));
+        const app = !!window.__cnrApp;
+        meta.textContent = app ? nt("Audio saved in the userscript, played with the novel highlighted. It belongs to this app only.", "在使用者腳本儲存的音訊，可邊聽邊看小說高亮。音訊只存於此 App。")
+            : nt("Saves a Bilibili playlist's audio and subtitles, so you can listen with the novel highlighted — no internet needed.", "儲存 Bilibili 播放清單的音訊與字幕，之後不需網路也能邊聽邊看小說高亮。");
+        // One card holds adding audio; the saved parts follow in cards of their own.
+        const top = el("section");
+        top.className = "cx-book-card open cx-offline-card cx-audio-add";
+        const topHead = el("div"), topWords = el("div"), topBody = el("div");
+        topHead.className = "cx-book-head"; topWords.className = "cx-book-words"; topBody.className = "cx-book-body";
+        topWords.append(Object.assign(el("strong", app ? nt("Add audio", "加入音訊") : nt("Save Bilibili audio", "儲存 Bilibili 音訊")), { className: "cx-book-title" }),
+            el("small", nt(`${plural(done.length, "part")} saved · ${offlineBytes(used)}`, `已儲存 ${done.length} 個分P · ${offlineBytes(used)}`) + (free ? nt(` · about ${offlineBytes(free)} free`, ` · 約剩 ${offlineBytes(free)}`) : "")));
+        topHead.append(topWords);
+        top.append(topHead, topBody);
+        list.append(top);
+        topBody.append(Object.assign(el("p", app
+            ? nt("Send your saved audio from the userscript, or add a .cnraudio file you downloaded there.", "從使用者腳本傳送已儲存的音訊，或加入在那裡下載的 .cnraudio 檔案。")
+            : nt("Paste a video link, choose the parts, and they are kept in this browser. Saved audio belongs to this website only.", "貼上影片連結並選擇分P，音訊會存於此瀏覽器，只屬於此網站。")), { className: "cx-history-hint" }));
+        if (!app) {
+            const findRow = el("div");
+            findRow.className = "cx-chips cc-comic-find";
+            const find = textButton(findRow, offline.finding ? nt("Looking…", "搜尋中…") : nt("Find \u201c" + bookTitle() + "\u201d on Bilibili", "在 Bilibili 搜尋「" + bookTitle() + "」"), () => offlineFind(), "primary");
+            find.disabled = !!offline.finding; if (offline.finding) find.classList.add("pending");
+            topBody.append(findRow);
+            if (offline.found) {
+                if (!offline.found.length) topBody.append(Object.assign(el("p", offline.findNote || nt("Nothing found under this title. Paste the link instead.", "找不到此書名。請改貼連結。")), { className: "cx-history-hint cx-offline-error" }));
+                const results = el("div");
+                results.className = "cc-comic-results";
+                for (const f of offline.found.slice(0, 6)) {
+                    const row = el("div");
+                    row.className = "cc-comic-found";
+                    const words = el("div");
+                    words.className = "cx-book-words";
+                    words.append(el("strong", f.title), el("small", [f.author, f.length].filter(Boolean).join(" · ")));
+                    row.append(words);
+                    textButton(row, nt("Use this", "使用"), () => { offline.link = "https://www.bilibili.com/video/" + f.bv; offline.found = null; offlineRender(true); }, "chip");
+                    results.append(row);
+                }
+                topBody.append(results);
+            }
+        }
+        const fileRow = el("div");
+        fileRow.className = "cx-chips";
+        const picker = document.createElement("input");
+        picker.type = "file"; picker.multiple = true; picker.accept = ".cnraudio"; picker.hidden = true;
+        picker.addEventListener("change", async () => {
+            for (const file of picker.files) {
+                try { await offlineImportFile(file); offline.addedNote = nt(`Added ${file.name}.`, `已加入 ${file.name}。`); }
+                catch (error) { offline.errors["file"] = `${file.name}: ${error.message}`; }
+            }
+            picker.value = "";
+            await offlineRefresh();
+        });
+        textButton(fileRow, nt("Add audio file", "加入音訊檔案"), () => picker.click(), app ? "primary" : "chip");
+        fileRow.append(picker);
+        topBody.append(fileRow);
+        if (offline.addedNote) topBody.append(Object.assign(el("p", offline.addedNote), { className: "cx-history-hint" }));
+
 
         // Add a playlist
         const form = el("div");
@@ -10550,11 +12006,11 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         };
         input.addEventListener("keydown", e => { if (e.key === "Enter") load(); });
         form.append(input);
-        textButton(form, offline.loadingView ? nt("Loading…", "載入中…") : nt("Load parts", "載入分P"), load, "primary");
-        list.append(form);
-        if (offline.viewError) list.append(Object.assign(el("p", offline.viewError), { className: "cx-history-hint cx-offline-error" }));
+        { const b = textButton(form, offline.loadingView ? nt("Loading…", "載入中…") : nt("Load parts", "載入分P"), load, "primary"); if (offline.loadingView && b) b.classList.add("pending"); }
+        if (!app) topBody.append(form);
+        if (offline.viewError && !app) topBody.append(Object.assign(el("p", offline.viewError), { className: "cx-history-hint cx-offline-error" }));
 
-        const view = offline.view;
+        const view = app ? null : offline.view;
         if (view) {
             const card = el("section");
             card.className = "cx-book-card open cx-offline-card";
@@ -10636,7 +12092,13 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         const here = offlineNovel().novel;
         const groups = new Map();
         for (const part of offline.parts) { const key = part.novel || ""; if (!groups.has(key)) groups.set(key, []); groups.get(key).push(part); }
-        if (!groups.size) { list.append(Object.assign(el("p", nt("Nothing saved yet.", "尚未儲存任何分P。")), { className: "cx-history-hint" })); return; }
+        if (!groups.size) {
+            const empty = el("section"), head = el("div"), words = el("div");
+            empty.className = "cx-book-card open cx-offline-empty"; head.className = "cx-book-head"; words.className = "cx-book-words";
+            words.append(Object.assign(el("strong", nt("Nothing saved yet", "尚未儲存")), { className: "cx-book-title" }), el("small", nt("Saved parts are listed here, grouped by book.", "已儲存的分P會依書籍分組列在這裡。")));
+            head.append(words); empty.append(head); list.append(empty);
+            return;
+        }
         const ordered = [...groups].sort((a, b) => (b[0] === here) - (a[0] === here) || (a[0] === "") - (b[0] === ""));
         const positions = offlinePositions();
         for (const [novel, parts] of ordered) {
@@ -10688,6 +12150,7 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
                     const places = offlinePositions(); delete places[part.id]; GM_setValue(OFF_POS, places);
                     offlineRefresh();
                 }, "mini").classList.add("cnr-nav-delete");
+                iconButton(row, "download", nt("Save as a file to move to another device", "存成檔案以便移到其他裝置"), () => offlineExportPart(part), "mini").classList.add("cnr-nav-file");
                 iconButton(row, "book", nt("Move to another book", "移到其他書"), () => { offline.moving = offline.moving === part.id ? "" : part.id; offlineRender(true); }, "mini").classList.add("cnr-nav-move");
                 if (offline.moving === part.id) {
                     const choose = el("div");
@@ -10712,21 +12175,23 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         }
     }
 
-
     // =====================================
     // Downloads: one place for everything saved for offline use
     // =====================================
-    // It is a drawer of its own, not a tab of the library: the library tabs are for reading (contents, bookmarks,
-    // notes, search, history); saving things is an occasional task with its own two parts, novel text and audio.
+    // A drawer of its own, not a tab of the library (those are for reading). Four tabs:
+    //   This book : one map of the open book's text and voice, to choose chapters and save them
+    //   Audio     : Bilibili audio, saved by part
+    //   Library   : everything saved on this device, by book
+    //   Activity  : what is running, the connections (offline app, voice server, GitHub) and storage
 
-    const downloads = { tab: "text", list: null, meta: null };
+    const downloads = { tab: "book", list: null, meta: null, token: 0, shown: "" };
 
     function downloadsInstall(root) {
         const panel = drawer("cnr-downloads", nt("Downloads", "下載"));
         const seg = el("div");
         seg.className = "cx-seg cx-downloads-tabs";
         seg.setAttribute("role", "group");
-        const tabs = window.__cnrApp ? [["audio", nt("Bilibili audio", "Bilibili 音訊"), "tv"]] : [["text", nt("Novel text", "小說文字"), "list"], ["audio", nt("Bilibili audio", "Bilibili 音訊"), "tv"]];
+        const tabs = [["book", nt("This book", "本書"), "book"], ["audio", nt("Audio", "音訊"), "headphones"], ["comic", nt("Comic", "漫畫"), "image"], ["library", nt("Library", "已存"), "bookmarks"], ["activity", nt("Activity", "狀態"), "clockface"]];
         for (const [id, label, name] of tabs) {
             const b = button(seg, "", () => downloadsOpen(id));
             b.dataset.tab = id;
@@ -10744,10 +12209,11 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         downloads.meta = meta;
     }
 
-    function downloadsOpen(tab = "text") {
+    function downloadsOpen(tab = "book") {
+        if (tab === "text") tab = "book";
+        if (tab === "voice") tab = "library";
         const root = st.root, panel = root?.querySelector("#cnr-downloads");
         if (!panel) return;
-        if (window.__cnrApp) tab = "audio";
         const wasOpen = panel.classList.contains("open");
         closeLayers("downloads");
         const changed = !wasOpen || downloads.tab !== tab;
@@ -10757,22 +12223,37 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         downloadsRender();
         if (changed) downloads.list.scrollTop = 0;
         panel.querySelector(`[data-tab="${tab}"]`)?.focus({ preventScroll: true });
-        if (tab === "text") navLoadDirectory(root).then(downloadsRefresh);
+        if (tab === "book" && !window.__cnrApp) navLoadDirectory(root).then(downloadsRefresh);
+        inboxCheck();
+    }
+
+    function downloadsBusy() {
+        let audio = false;
+        try { audio = !!(offline.running || offline.queue.length); } catch { }
+        return appPack.state === "running" || (!!narr.job && !narr.job.finished) || audio;
     }
 
     function downloadsRender() {
         const panel = st.root?.querySelector("#cnr-downloads");
         if (!panel) return;
-        for (const b of panel.querySelectorAll(".cx-downloads-tabs button")) b.setAttribute("aria-pressed", String(b.dataset.tab === downloads.tab));
+        const busy = downloadsBusy();
+        for (const b of panel.querySelectorAll(".cx-downloads-tabs button")) {
+            b.setAttribute("aria-pressed", String(b.dataset.tab === downloads.tab));
+            if (b.dataset.tab === "activity") b.toggleAttribute("data-busy", busy);
+        }
         const { list, meta } = downloads, scroll = list.scrollTop;
         // A tick redraws the drawer; both scroll positions (the drawer's and the part list's) stay where they were.
         const inner = list.querySelector(".cx-offline-parts")?.scrollTop || 0;
-        list.replaceChildren();
+        // The tabs that are drawn in the background are swapped in whole, so they never flash empty.
+        const tab = downloads.tab, stay = downloads.shown === tab && tab !== "audio";
+        if (!stay) list.replaceChildren();
+        downloads.shown = tab;
         meta.textContent = "";
-        if (downloads.tab === "text") {
-            meta.textContent = nt("Saves a book's chapters into a file the offline app can add.", "把書的章節儲存到離線 App。");
-            renderTextExport(list);
-        } else renderOffline(list, meta);
+        if (tab === "book") { renderBook(list, meta); return; }
+        if (tab === "library") { renderLibrary(list, meta); return; }
+        if (tab === "comic") { renderComic(list, meta); return; }
+        if (tab === "activity") { renderActivity(list, meta); return; }
+        renderOffline(list, meta);
         list.scrollTop = scroll;
         const parts = list.querySelector(".cx-offline-parts");
         if (parts) parts.scrollTop = inner;
@@ -10781,6 +12262,186 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
     // Redraws only while the drawer is showing.
     function downloadsRefresh() {
         if (st.root?.querySelector("#cnr-downloads.open")) downloadsRender();
+    }
+
+    // ----- Library: everything saved on this device, by book -----
+    async function renderLibrary(list, meta) {
+        meta.textContent = nt("Everything saved on this device, grouped by book.", "此裝置上已儲存的全部內容，依書分組。");
+        const token = ++downloads.token;
+        const current = () => token === downloads.token && downloads.tab === "library" && st.root?.querySelector("#cnr-downloads.open");
+        const scroll = list.scrollTop, standalone = !!window.__cnrStandalone;
+        const out = document.createDocumentFragment();
+        const heading = text => out.append(Object.assign(el("h3", text), { className: "cx-downloads-heading" }));
+        if (!standalone) { heading(nt("Saved text", "已儲存的文字")); if (!renderTextSaved(out)) dlbCard(out, nt("Nothing saved yet", "尚未儲存"), nt("Saved chapters are listed here, grouped by book.", "已儲存的章節會依書列在這裡。")); }
+        heading(nt("Saved narration", "已儲存的朗讀"));
+        await renderNarration(out, current);
+        if (!current()) return;
+        let parts = [];
+        try { parts = offline.parts.filter(p => p.state === "done"); } catch { }
+        heading(nt("Saved audio", "已儲存的音訊"));
+        const audio = dlbCard(out, parts.length ? nt(`${plural(parts.length, "part")} of Bilibili audio`, `${parts.length} 個 Bilibili 音訊分P`) : nt("Nothing saved yet", "尚未儲存"), parts.length ? offlineBytes(parts.reduce((n, p) => n + (p.size || 0), 0)) : nt("Saved parts are listed on the Audio tab, grouped by book.", "已儲存的分P列在「音訊」分頁，依書分組。"));
+        textButton(dlbBox(audio.body, "div", "cx-chips"), nt("Open Audio", "開啟音訊"), () => downloadsOpen("audio"), "chip");
+        heading(nt("Saved comics", "已儲存的漫畫"));
+        try {
+            comicSavedCard(out);
+            const cc = out.lastElementChild?.querySelector(".cx-book-body");
+            if (cc) textButton(dlbBox(cc, "div", "cx-chips"), nt("Open Comic", "開啟漫畫"), () => downloadsOpen("comic"), "chip");
+        } catch { dlbCard(out, nt("Nothing saved yet", "尚未儲存"), nt("Comics saved by the launcher are listed here.", "啟動程式儲存的漫畫會列在這裡。")); }
+        list.replaceChildren(out);
+        list.scrollTop = scroll;
+    }
+
+    // ----- Activity: running saves, connections, storage -----
+    async function renderActivity(list, meta) {
+        meta.textContent = nt("What is running now, the offline app and the voice server, and the space used.", "目前進行中的項目、離線 App 與語音伺服器的連線，以及已用空間。");
+        const token = ++downloads.token;
+        const current = () => token === downloads.token && downloads.tab === "activity" && st.root?.querySelector("#cnr-downloads.open");
+        const scroll = list.scrollTop, standalone = !!window.__cnrStandalone;
+        const [up, usage, source, quota] = await Promise.all([narrServerUp(), narrUsage(), narrSource().catch(() => null), navigator.storage?.estimate?.().catch(() => null)]);
+        if (!current()) return;
+        const out = document.createDocumentFragment();
+
+        // Running now
+        const job = narr.job, voice = !!job && !job.finished, text = appPack.state === "running";
+        let audio = 0;
+        try { audio = offline.queue.length + (offline.running ? 1 : 0); } catch { }
+        if (voice || text || audio) {
+            const run = dlbCard(out, nt("Running now", "進行中"), "", "cx-dl-running");
+            const line = (name, detail, stop) => {
+                const row = dlbBox(run.body, "div", "cx-dl-want");
+                const words = dlbBox(row, "div", "cx-book-words");
+                words.append(el("strong", name), el("small", detail));
+                if (stop) textButton(row, stop[0], stop[1], "chip");
+            };
+            if (text) line(nt("Text", "文字"), nt(`Saving ${appPack.done} of ${appPack.total}`, `儲存中 ${appPack.done} / ${appPack.total}`), [nt("Stop", "停止"), () => { appPack.stop = true; }]);
+            if (voice) line(nt("Voice", "朗讀"), nt(`Chapter ${job.chapter} of ${job.chapters} · ${job.done} of ${job.total} sentences`, `第 ${job.chapter}/${job.chapters} 章 · ${job.done}/${job.total} 句`), [nt("Stop", "停止"), () => { job.stop = true; downloadsRender(); }]);
+            if (audio) line(nt("Audio", "音訊"), nt(`${plural(audio, "Bilibili part")} downloading or waiting`, `${audio} 個 Bilibili 分P下載中或等待中`), [nt("Open Audio", "開啟音訊"), () => downloadsOpen("audio")]);
+        }
+
+        textButton(dlbBox(out, "div", "cx-chips"), nt("Everything running, and a log: open Activity", "所有進行中的工作與紀錄：開啟「活動」"), () => actOpen(), "chip");
+
+        // The offline app (or, inside the app, the library folder)
+        out.append(inboxCard());
+
+        // The voice server
+        const server = dlbCard(out, nt("Voice server", "語音伺服器"), nt("Saved chapters play without it. If it stops answering, saved narration takes over by itself.", "已儲存的章節不需要它。它沒有回應時，會自動改用已儲存的朗讀。"), "cx-dl-server");
+        const status = dlbBox(server.body, "div", "cx-narr-status " + (up ? "ok" : "off"));
+        status.append(el("i"), el("span", up ? nt("Voice server found", "已找到語音伺服器")
+            : standalone ? nt("Voice server not found. Start your Edge TTS server, then open this app with the launcher.", "找不到語音伺服器。請先啟動 Edge TTS 伺服器，再用啟動檔開啟此 App。")
+                : nt("Voice server not found. Start your Edge TTS server (127.0.0.1:8765), then open this tab again.", "找不到語音伺服器。請先啟動 Edge TTS 伺服器（127.0.0.1:8765），再重新開啟此分頁。")));
+        textButton(dlbBox(server.body, "div", "cx-chips"), nt("Check again", "重新檢查"), async () => { await narrServerUp(true); downloadsRender(); }, "chip");
+
+        if (standalone) out.append(gsyncCard(source));
+
+        // Storage
+        const sizes = [["text", nt("Text", "文字"), standalone ? 0 : Object.values(appIndexAll()).reduce((n, b) => n + (b.bytes || 0), 0)], ["audio", nt("Audio", "音訊"), (() => { try { return offline.parts.filter(p => p.state === "done").reduce((n, p) => n + (p.size || 0), 0); } catch { return 0; } })()], ["voice", nt("Voice", "朗讀"), usage.bytes]];
+        const used = sizes.reduce((n, s) => n + s[2], 0);
+        const store = dlbCard(out, nt("Storage on this device", "此裝置的儲存空間"), used ? offlineBytes(used) + (quota?.quota ? nt(` of about ${offlineBytes(quota.quota)}`, `，約 ${offlineBytes(quota.quota)} 可用`) : "") : nt("Nothing saved yet", "尚未儲存"), "cx-dl-store");
+        if (used) {
+            const meter = dlbBox(store.body, "div", "cx-dl-meter");
+            for (const [kind, , bytes] of sizes) if (bytes) { const seg = el("i"); seg.className = "cx-dl-" + kind; seg.style.flex = String(bytes); meter.append(seg); }
+            const key = dlbBox(store.body, "div", "cx-dl-legend");
+            for (const [kind, name, bytes] of sizes) if (bytes) { const s = el("span", `${name} ${offlineBytes(bytes)}`); s.className = "cx-dl-k-" + kind; key.append(s); }
+        }
+
+        // Check this device (not inside the app: it is about the live Bilibili tab)
+        if (!window.__cnrApp) {
+            downloads.diag ||= diagnosticsCard(() => downloads.list.querySelector('input:not([type="checkbox"]):not([type="number"])')?.value || "");
+            out.append(downloads.diag);
+        }
+        list.replaceChildren(out);
+        list.scrollTop = scroll;
+    }
+
+    // =====================================
+    // Check this device
+    // =====================================
+    // Phones differ from computers in what Tampermonkey allows. This runs the same steps a download takes, one
+    // at a time, and writes down what each one did, so a failure shows up as a plain line of text.
+
+    async function diagnosticsRun(out, videoLink) {
+        out.value = "";
+        const log = line => { out.value += line + "\n"; out.scrollTop = out.scrollHeight; };
+        const timed = async (label, work) => {
+            const t = performance.now();
+            const ms = () => Math.round(performance.now() - t) + " ms";
+            try { log(`OK   ${label} (${ms()}) ${(await work()) ?? ""}`); return true; }
+            catch (error) { log(`FAIL ${label} (${ms()}): ${error?.message || error}${error?.status ? " [status " + error.status + "]" : ""}`); return false; }
+        };
+        const head = r => String(r?.responseHeaders || "").replace(/\s+/g, " ").slice(0, 220);
+
+        const handler = typeof GM_info !== "undefined" ? GM_info : null;
+        log(`Script ${handler?.script?.version || "?"} on ${handler?.scriptHandler || "?"} ${handler?.version || ""}`);
+        log(`Browser ${navigator.userAgent}`);
+        log(`Screen ${innerWidth}x${innerHeight}, touch ${"ontouchstart" in window}, online ${navigator.onLine}`);
+        log(`Site ${location.hostname}`);
+        await timed("Storage space", async () => { const e = await navigator.storage.estimate(); return `${Math.round(e.usage / 1048576)} MB used of ${Math.round(e.quota / 1048576)} MB`; });
+        await timed("Write 24 MB into storage", async () => {
+            const db = await new Promise((resolve, reject) => { const r = indexedDB.open("cnr-diag", 1); r.onupgradeneeded = () => r.result.createObjectStore("t"); r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
+            try {
+                await new Promise((resolve, reject) => { const tx = db.transaction("t", "readwrite"); tx.objectStore("t").put(new Blob([new Uint8Array(24 * 1048576)]), "x"); tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error || Error("aborted")); });
+            } finally { db.close(); indexedDB.deleteDatabase("cnr-diag"); }
+        });
+
+        log("");
+        const rows = foldedCatalog(sortedCatalog());
+        log(`Contents known: ${rows.length} chapters (full list loaded: ${navDirectoryLoaded})`);
+        await timed("Tampermonkey text request", async () => { const r = await http(location.href).promise; return `${r.status}, ${r.responseText.length} characters`; });
+        await timed("Tampermonkey binary request", async () => { const r = await offlineRequest(location.href, { type: "arraybuffer" }); return `${r.status}, ${r.response?.byteLength} bytes`; });
+        let url = "";
+        await timed("Read this chapter", async () => { const got = parseChapter(document, location.href); url = got.next || ""; return `${got.paragraphs.length} paragraphs, next: ${url || "none"}`; });
+        for (let i = 1; url && i <= 15; i++) {
+            const here = url;
+            await timed(`Chapter +${i}`, async () => { const got = await appFetchChapter(here); url = got.next || ""; return `${got.paragraphs.length} paragraphs`; });
+        }
+
+        log("");
+        await timed("Bilibili answers (Referer sent)", async () => { const j = await offlineJson("https://api.bilibili.com/x/web-interface/nav"); return `code ${j.code}`; });
+        let info = null;
+        await timed("Bilibili video details", async () => { info = await offlineVideoInfo(videoLink || "https://www.bilibili.com/video/BV1GJ411x7h7"); return `${info.pages.length} parts, "${info.title}"`; });
+        let stream = null;
+        if (info) await timed("Audio address", async () => { stream = await offlineAudio(info.bv, info.aid, info.pages[0].cid); return `${stream.urls.length} addresses, ${stream.mime}`; });
+        if (stream) {
+            let probe = null;
+            await timed("Audio: first 2 bytes", async () => { probe = await offlineRequest(stream.urls[0], { range: [0, 1], type: "arraybuffer" }); return `status ${probe.status}, ${probe.response?.byteLength} bytes`; });
+            if (probe) {
+                log(`     headers: ${head(probe) || "(none given)"}`);
+                log(`     size from Content-Range: ${/content-range:\s*bytes\s+\d+-\d+\/(\d+)/i.exec(probe.responseHeaders || "")?.[1] || "not given"}`);
+            }
+            await timed("Audio: first 1 MB", async () => { const r = await offlineRequest(stream.urls[0], { range: [0, 1048575], type: "arraybuffer" }); return `status ${r.status}, ${r.response?.byteLength} bytes`; });
+            await timed("Audio: size by HEAD request", async () => { const r = await offlineRequest(stream.urls[0], { method: "HEAD", type: "text" }); return `content-length ${/content-length:\s*(\d+)/i.exec(r.responseHeaders || "")?.[1] || "not given"}`; });
+        }
+        log("");
+        log("Done. Copy all of this and send it to Claude.");
+    }
+
+    function diagnosticsCard(getLink) {
+        const card = el("section");
+        card.className = "cx-diag";
+        card.append(Object.assign(el("strong", nt("Check this device", "檢查此裝置")), { className: "cx-diag-title" }),
+            Object.assign(el("p", nt("Downloads not working on this phone or browser? Run the check and send the result.", "此裝置無法下載？執行檢查並回報結果。")), { className: "cx-history-hint" }));
+        const out = el("textarea");
+        out.readOnly = true;
+        out.rows = 12;
+        out.hidden = true;
+        out.className = "cx-diag-out";
+        const row = el("div");
+        row.className = "cx-chips";
+        let busy = false;
+        const run = textButton(row, nt("Run check", "執行檢查"), async () => {
+            if (busy) return;
+            busy = true; run.disabled = true; out.hidden = false; copy.hidden = true;
+            try { await diagnosticsRun(out, getLink?.()); } catch (error) { out.value += "\nStopped: " + (error?.message || error); }
+            busy = false; run.disabled = false; copy.hidden = false;
+        }, "chip");
+        const copy = textButton(row, nt("Copy result", "複製結果"), async () => {
+            out.focus(); out.select();
+            try { await navigator.clipboard.writeText(out.value); setStatus(nt("Copied.", "已複製。")); }
+            catch { try { document.execCommand("copy"); setStatus(nt("Copied.", "已複製。")); } catch { setStatus(nt("Press and hold the text to copy it.", "請長按文字複製。")); } }
+        }, "chip");
+        copy.hidden = true;
+        card.append(row, out);
+        return card;
     }
 
 
@@ -10852,9 +12513,51 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         await appReq(db.transaction("books", "readwrite").objectStore("books").put(book));
     }
 
+    // A chapter saved earlier, shaped like a freshly read one. Used only when the website cannot be reached.
+    async function appSavedChapter(url) {
+        try {
+            const id = appHash(navBook), key = id + "#" + url;
+            const db = await appDb();
+            const [row, body, rows] = await Promise.all([
+                appReq(db.transaction("index").objectStore("index").get(key)),
+                appReq(db.transaction("chapters").objectStore("chapters").get(key)),
+                appIndex(id)
+            ]);
+            if (!row || !body?.paragraphs?.length) return null;
+            const before = rows.find(r => r.next === url);
+            return { title: row.title, paragraphs: body.paragraphs, next: row.next || "", prev: before?.url || "" };
+        } catch { return null; }
+    }
+
     // Counts of what is saved for the open book.
+    // Before books were told apart by the number in the address, every book on a site that keeps all chapters in one
+    // folder was saved as one book. The chapters keep their own addresses, so each goes back to its own book.
+    async function appMigrate(id) {
+        const shared = navBook.match(/^(.*\/)(\d+)\/$/);
+        if (!shared || !/,\d+(?:\.html?)?$/.test(location.pathname)) return;
+        const oldId = appHash(shared[1]);
+        try {
+            const mine = (await appIndex(oldId)).filter(r => { try { return new URL(r.url).pathname.match(/\/(\d+),\d+(?:\.html?)?$/)?.[1] === shared[2]; } catch { return false; } });
+            if (!mine.length) return;
+            const db = await appDb();
+            const oldBook = await appReq(db.transaction("books").objectStore("books").get(oldId));
+            const bodies = await Promise.all(mine.map(r => appReq(db.transaction("chapters").objectStore("chapters").get(r.key))));
+            const tx = db.transaction(["books", "index", "chapters"], "readwrite");
+            mine.forEach((r, i) => {
+                tx.objectStore("index").put({ ...r, key: id + "#" + r.url });
+                if (bodies[i]) tx.objectStore("chapters").put({ ...bodies[i], key: id + "#" + r.url });
+                tx.objectStore("index").delete(r.key);
+                tx.objectStore("chapters").delete(r.key);
+            });
+            if (oldBook) tx.objectStore("books").put({ ...oldBook, id, source: navBook, title: bookTitle(document, location) || oldBook.title });
+            await appDone(tx);
+            if (!(await appIndex(oldId)).length) { const t2 = db.transaction("books", "readwrite"); t2.objectStore("books").delete(oldId); await appDone(t2); appIndexSet(oldId, null); }
+            else appIndexSet(oldId, { ...appIndexAll()[oldId], count: (await appSavedRows(oldId)).length });
+        } catch { }
+    }
     async function appLoadSaved() {
         const id = appHash(navBook);
+        await appMigrate(id);
         try {
             const rows = await appIndex(id);
             const numbers = rows.map(r => r.n);
@@ -10867,7 +12570,9 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
             if (appPack.saved.count) {
                 const db = await appDb();
                 const book = await appReq(db.transaction("books").objectStore("books").get(id));
-                appIndexSet(id, { title: book?.title || bookTitle(document, location) || location.hostname, host: book?.host || location.hostname.replace(/^www\./, ""), url: appIndexAll()[id]?.url || location.href, count: appPack.saved.count, bytes: appPack.saved.bytes });
+                const host = location.hostname.replace(/^www\./, ""), fresh = bookTitle(document, location), title = fresh && fresh !== host ? fresh : (book?.title || fresh || host);
+                if (book && book.title !== title && fresh && fresh !== host) { book.title = title; await appPutBook(book); }
+                appIndexSet(id, { title, host: book?.host || location.hostname.replace(/^www\./, ""), url: appIndexAll()[id]?.url || location.href, count: appPack.saved.count, bytes: appPack.saved.bytes });
             } else appIndexSet(id, null);
         } catch { }
     }
@@ -10996,9 +12701,7 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
                 return record;
             };
             if (listed) {
-                const from = Math.min(rows.length, Math.max(1, Number(appPack.from) || 1));
-                const to = Math.min(rows.length, Math.max(from, Number(appPack.to) || rows.length));
-                const wanted = rows.slice(from - 1, to);
+                const wanted = rows.filter(r => appPack.sel.has(r.urls[0]));
                 appPack.total = wanted.length;
                 for (let i = 0; i < wanted.length && !appPack.stop; i++) {
                     for (const url of wanted[i].urls) await take(url, wanted[i].title);
@@ -11034,6 +12737,7 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
             appPack.message = (error.message || String(error)) + " " + nt("What was saved so far is kept.", "已保存的部分不會遺失。");
         }
         appRender();
+        if (appPack.state === "done" && appPack.fresh && typeof inboxAuto === "function") inboxAuto("book", id).then(appRender);
     }
 
     async function appDownloadFile(id = appHash(navBook)) {
@@ -11052,6 +12756,68 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         appRender();
     }
 
+
+    // ---------- The chapters saved for a book, listed like the Bilibili audio parts ----------
+
+    // Pages of one chapter ("(1/2)", "(2/2)") are one row.
+    async function appSavedRows(id) {
+        const rows = (await appIndex(id)).slice().sort((a, b) => (a.n || 0) - (b.n || 0));
+        const chapters = new Map();
+        for (const r of rows) {
+            const part = chapterPart(r.title), found = chapters.get(part.base);
+            if (!found) chapters.set(part.base, { title: part.base, url: r.url, urls: [r.url], size: r.size || 0, n: r.n });
+            else { found.urls.push(r.url); found.size += r.size || 0; }
+        }
+        return [...chapters.values()];
+    }
+    async function appDeleteChapter(id, entry) {
+        const db = await appDb();
+        const tx = db.transaction(["index", "chapters"], "readwrite");
+        for (const url of entry.urls) { tx.objectStore("index").delete(id + "#" + url); tx.objectStore("chapters").delete(id + "#" + url); }
+        await appDone(tx);
+        if (id === appHash(navBook)) await appLoadSaved();
+        else {
+            const left = await appSavedRows(id);
+            appIndexSet(id, left.length ? { ...appIndexAll()[id], count: left.length, bytes: left.reduce((n, r) => n + r.size, 0) } : null);
+        }
+        appRender();
+    }
+    // Shown folded: a book can hold hundreds of chapters, and the panel has one scroll of its own.
+    const appListState = {};
+    function appChapterList(parent, id, openable) {
+        const state = appListState[id] ||= { open: false, shown: 40 };
+        const wrap = el("div");
+        wrap.className = "cx-saved-chapters";
+        parent.append(wrap);
+        appSavedRows(id).then(rows => {
+            if (!rows.length) return;
+            const bar = el("div");
+            bar.className = "cx-chips";
+            textButton(bar, state.open ? nt("Hide saved chapters", "收起已保存章節") : nt(`Show the ${plural(rows.length, "saved chapter")}`, `顯示已保存的 ${rows.length} 章`), () => { state.open = !state.open; appRender(); }, "chip");
+            wrap.append(bar);
+            if (!state.open) return;
+            const box = el("div");
+            box.className = "cx-book-chapters";
+            wrap.append(box);
+            const here = location.href;
+            for (const entry of rows.slice(0, state.shown)) {
+                const row = navRow(box, "cnr-saved-row");
+                const open = button(row, "", () => navJump(entry.url));
+                open.className = "cnr-nav-entry cx-history";
+                const reading = entry.urls.includes(here);
+                open.append(el("strong", entry.title + (reading ? nt("  · reading", "  · 閱讀中") : "")), el("small", [entry.urls.length > 1 ? plural(entry.urls.length, "page") : "", offlineBytes(entry.size)].filter(Boolean).join(" · ")));
+                if (!openable) { open.disabled = true; open.title = nt("Saved from another website: open the book there", "儲存自其他網站，請到該網站開啟"); }
+                else iconButton(row, "trash", nt("Delete this saved chapter", "刪除此已保存章節"), () => appDeleteChapter(id, entry), "mini").classList.add("cnr-nav-delete");
+            }
+            if (rows.length > state.shown) {
+                const more = el("div");
+                more.className = "cx-chips";
+                textButton(more, nt(`Show ${Math.min(40, rows.length - state.shown)} more`, `再顯示 ${Math.min(40, rows.length - state.shown)} 章`), () => { state.shown += 40; appRender(); }, "chip");
+                wrap.append(more);
+            }
+        }).catch(() => { });
+    }
+
     // Every other saved book, whichever website it was saved on.
     function appOtherBooks(list, currentId) {
         const others = Object.entries(appIndexAll()).filter(([id]) => id !== currentId).sort((a, b) => (b[1].time || 0) - (a[1].time || 0));
@@ -11066,13 +12832,14 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
             const words = el("div");
             words.className = "cx-book-words";
             words.append(Object.assign(el("strong", book.title || id), { className: "cx-book-title" }),
-                el("small", `${plural(book.count, "chapter")} · ${offlineBytes(book.bytes || 0)} · ${book.host || ""}`));
-            head.append(words);
+                el("small", `${book.host || ""} · ${plural(book.count, "chapter")}`));
+            head.append(words, Object.assign(el("span", offlineBytes(book.bytes || 0)), { className: "cx-book-size" }));
             const body = el("div");
             body.className = "cx-book-body";
             const row = el("div");
             row.className = "cx-chips";
             if (here) {
+                textButton(row, nt("Send to the app", "傳送到 App"), () => inboxManual("book", id), "chip");
                 textButton(row, nt("Download file", "下載檔案"), () => appDownloadFile(id), "chip");
                 textButton(row, nt("Delete saved chapters", "刪除已保存章節"), () => appDelete(id, book.title), "chip");
             } else {
@@ -11080,96 +12847,39 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
                 if (book.url) textButton(row, nt("Open that website", "開啟該網站"), () => window.open(book.url, "_blank", "noopener"), "chip");
             }
             body.append(row);
+            if (here) appChapterList(body, id, true);
             card.append(head, body);
             list.append(card);
         }
     }
 
-    function renderTextExport(list) {
-        const rows = foldedCatalog(sortedCatalog());
-        const listed = navDirectoryLoaded && rows.length > 1;
+    // The text saved for the open book and for every other book (the Library tab).
+    function renderTextSaved(list) {
         const id = appHash(navBook);
         if (appPack.loaded !== id) { appPack.loaded = id; appLoadSaved().then(appRender); }
         const saved = appPack.saved;
-        const running = appPack.state === "running";
-        const card = el("section");
-        card.className = "cx-book-card open cx-export-card";
-        const head = el("div");
-        head.className = "cx-book-head";
-        const words = el("div");
-        words.className = "cx-book-words";
-        words.append(Object.assign(el("strong", nt("Save this book's text", "儲存本書文字")), { className: "cx-book-title" }),
-            el("small", listed ? nt(`${plural(rows.length, "chapter")} in this book's contents`, `此書目錄共 ${rows.length} 章`)
-                : nt("This website's full contents list is not available, so saving starts at the chapter you are reading.", "此網站沒有完整目錄，所以會從目前閱讀的章節開始儲存。")));
-        head.append(words);
-        const body = el("div");
-        body.className = "cx-book-body";
-        card.append(head, body);
-        const note = (text, cls = "") => body.append(Object.assign(el("p", text), { className: "cx-history-hint " + cls }));
-
-        // What is already kept
-        const kept = el("div");
-        kept.className = "cx-export-kept";
-        kept.append(el("strong", saved.count ? nt(`${plural(saved.count, "chapter")} saved on this device`, `此裝置已保存 ${saved.count} 章`) : nt("Nothing saved yet", "尚未保存")));
-        if (saved.count) kept.append(el("small", `${offlineBytes(saved.bytes)} · ${nt("kept even if you stop or close the page", "停止或關閉頁面也不會遺失")}`));
-        body.append(kept);
-
-        const mk = (value, set, label, max) => {
-            const box = document.createElement("input");
-            box.type = "number"; box.min = "1"; if (max) box.max = String(max); box.value = value; box.setAttribute("aria-label", label);
-            box.addEventListener("input", () => { set(box.value); if (!running) appRefreshButton(); });
-            return box;
-        };
-        const range = el("div");
-        range.className = "cx-chips cx-export-range";
-        let button = null;
-        const missing = () => listed ? appMissing(rows, Math.min(rows.length, Math.max(1, Number(appPack.from) || 1)), Math.min(rows.length, Math.max(1, Number(appPack.to) || rows.length))) : 0;
-        const appRefreshButton = () => {
-            if (!button) return;
-            const n = missing();
-            button.textContent = !listed ? nt("Save for offline", "儲存供離線閱讀") : n === 0 ? nt("All of these are saved", "這些都已保存") : saved.count ? nt(`Save the ${plural(n, "missing chapter")}`, `儲存缺少的 ${n} 章`) : nt(`Save ${plural(n, "chapter")}`, `儲存 ${n} 章`);
-            button.disabled = listed && n === 0;
-        };
-        if (listed) {
-            if (!appPack.from) { appPack.from = "1"; appPack.to = String(rows.length); }
-            range.append(el("span", nt("Chapters", "章節")), mk(appPack.from, v => { appPack.from = v; }, "from", rows.length), el("span", nt("to", "至")), mk(appPack.to, v => { appPack.to = v; }, "to", rows.length));
-        } else {
-            if (!appPack.count) appPack.count = "10";
-            range.append(el("span", nt("This chapter and the next", "此章與接下來")), mk(appPack.count, v => { appPack.count = v; }, "how many", 2000), el("span", nt("chapters", "章")));
-        }
-        body.append(range);
-        const act = el("div");
-        act.className = "cx-chips";
-        if (running) textButton(act, nt("Stop", "停止"), () => { appPack.stop = true; }, "primary");
-        else { button = textButton(act, "", appSaveRun, "primary"); appRefreshButton(); }
-        body.append(act);
-
-        if (running) note(nt(`Saving ${appPack.done} of ${appPack.total} · ${plural(appPack.fresh, "new chapter")} so far. Stop any time: nothing is lost.`, `儲存中 ${appPack.done} / ${appPack.total} · 新增 ${appPack.fresh} 章。可隨時停止，已存的不會遺失。`));
-        else if (appPack.message) note(appPack.message, appPack.state === "error" ? "cx-offline-error" : "");
-        if (!running && saved.count) {
-            note(nt("Download the file, then add it in the app (Choose book files).", "下載檔案後，在 App 內選擇書籍檔案加入。"));
+        if (saved.count) {
+            const card = el("section");
+            card.className = "cx-book-card open cx-export-card cx-dl-card";
+            const head = el("div"), words = el("div");
+            head.className = "cx-book-head"; words.className = "cx-book-words";
+            words.append(Object.assign(el("strong", appIndexAll()[id]?.title || bookTitle(document, location) || location.hostname), { className: "cx-book-title" }),
+                el("small", `${plural(saved.count, "chapter")} · ${offlineBytes(saved.bytes)} · ${nt("kept even if you stop or close the page", "停止或關閉頁面也不會遺失")}`));
+            head.append(words);
+            const body = el("div");
+            body.className = "cx-book-body";
             const row = el("div");
             row.className = "cx-chips";
+            textButton(row, nt("Send to the app", "傳送到 App"), () => inboxManual("book", id), "chip");
             textButton(row, nt("Download file", "下載檔案"), () => appDownloadFile(), "chip");
             textButton(row, nt("Delete saved chapters", "刪除已保存章節"), () => appDelete(), "chip");
             body.append(row);
+            appChapterList(body, id, true);
+            card.append(head, body);
+            list.append(card);
         }
-        list.append(card);
         appOtherBooks(list, id);
-        if (!navDirectoryLoaded && !appPack.asked) { appPack.asked = true; navLoadDirectory().then(appRender); }
-    }
-
-    // =====================================
-    // The offline app's saved chapters, seen from Tampermonkey
-    // =====================================
-    // The app is a plain bookshelf: it keeps the chapters you add from a book file and shows each one as a simple
-    // text page. The reader is this script, so there is only one copy to keep up to date.
-
-    // A saved chapter: open the reader at once; closing it goes back to the library.
-    function appModeStart() {
-        if (document.querySelector('meta[name="cnr-app"]')?.content !== "book") return;
-        window.__cnrApp = { exit() { location.href = new URL("../../", location.href).href; } };
-        document.getElementById("cnr-launch")?.click();
+        return saved.count > 0 || Object.keys(appIndexAll()).some(k => k !== id);
     }
 
     function bsDiagnosticText(){return (document.getElementById('cnr-bili-report')?.textContent||'')+'\nRecent events:\n'+bsEvents.join('\n');}
@@ -11178,6 +12888,9 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
     let bsDiagnostic='', bsEventKey='';
     const bsEvents=[];
     let bsPhraseSeen=null;
+    let bsFar=null;
+    function bsShortPaint(data){if(bsIndex<0||!['phrase','word'].includes(cfg.biliGranularity)||data.cue.from===bsVisualCue?.from)return;const n=bsNorm(data.cue.text);if(n.length<2)return;const found=[];for(let j=Math.max(0,bsIndex-1);j<=Math.min(st.queue.length-1,bsIndex+3);j++)if(bsNorm(st.queue[j].text).includes(n))found.push(j);if(found.length!==1)return;bsVisualCue=data.cue;if(found[0]>=bsIndex){bsIndex=found[0];if(st.index!==bsIndex){st.index=bsIndex;highlightCurrent();}}bsPaintPhrase(st.queue[found[0]],data.cue);}
+    function bsPaintNear(i,cue){bsPaintPhrase(st.queue[i],cue);if(bsWordSpan||!['phrase','word'].includes(cfg.biliGranularity))return;for(const d of [1,-1]){const j=i+d;if(!st.queue[j])continue;bsPaintPhrase(st.queue[j],cue);if(bsWordSpan){if(d>0){bsIndex=j;st.index=j;highlightCurrent();bsPaintPhrase(st.queue[j],cue);}return;}}}
     let bsReverseTrack=null, bsReverseTokens=[], bsSeekPending=null, bsSeekSerial=0;
     let bsData=GM_getValue(BS,null), bsIndexed=null, bsBuild=null, bsTrackCache=null;
     function bsFresh(){const d=GM_getValue(BS,null);const mine=!!d&&((d.tab==='offline')===offline.on);return mine&&(d.stamp||0)>=(bsData?.stamp||0)?d:bsData;}
@@ -11205,7 +12918,7 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
     }
     let bsCandidateAnchor=null;
     async function bsSeekSentence(index){
-        const serial=++bsSeekSerial;bsSeekPending=null;if(!st.queue.length)return;index=Math.max(0,Math.min(index,st.queue.length-1));const item=st.queue[index];
+        bsHold=false;bsHome=-1;const serial=++bsSeekSerial;bsSeekPending=null;if(!st.queue.length)return;index=Math.max(0,Math.min(index,st.queue.length-1));const item=st.queue[index];
         bsSeekPending={until:Date.now()+60000,search:true};bsNotice('Searching for selected sentence…',true);const data=await bsAwaitPlayer();if(serial!==bsSeekSerial||!bsOn)return;
         try{if(!data?.player||Date.now()-data.stamp>BS_LIVE_MS)throw Error('The video tab is not answering');const track=bsTrackCache?.key===data.key?bsTrackCache:GM_getValue(BS+'-track',null);if(!track?.cues?.length||track.key!==data.key)throw Error('Subtitles are still loading');bsTrackCache=track;
         const q=bsItem(index);if(q.length<2)throw Error('Sentence too short to identify');bsSeekPending={until:Date.now()+60000,search:true};
@@ -11228,9 +12941,9 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
         const seen=bsPhraseSeen&&bsPhraseSeen.item===item?bsPhraseSeen:null,before=seen?(seen.from===cue.from?seen.before:seen.from<cue.from?seen.end:0):0;const cost=j=>prev[j]+(before&&starts[j]<before-1?.4+.15*Math.min(before-starts[j],q.length):0);let end=1;for(let j=2;j<=t.length;j++)if(cost(j)<cost(end))end=j;const start=starts[end];if(start>=end||1-prev[end]/q.length<(cfg.biliConfidence??75)/100)return;bsPhraseSeen={item,from:cue.from,end,before};
         bsWordSpan={item,cue,start:offsets[start][0],end:offsets[end-1][1]};if(cfg.biliGranularity==='word'){bsPaintWordNow();return;}const a=offsets[start][0],b=offsets[end-1][1],target=item.element,mark=el('span',item.text.slice(a,b));mark.className='cnr-spoken-word';target.classList.add('cnr-granular','cnr-speaking');paintedElement=target;target.replaceChildren(document.createTextNode(item.text.slice(0,a)),mark,document.createTextNode(item.text.slice(b)));if(cfg.navigation==='paginated'&&cfg.autoPageTurn&&st.playing)followPageCharacter(target,a,b-a);
     }
-    async function bsReceive(data){if(data&&bsData&&data.stamp<bsData.stamp)return;bsData=data;if(!bsOn||!st.active||bsBusy)return;if(bsSeekPending){if(Date.now()>bsSeekPending.until){bsSeekPending=null;bsLast='';bsIndex=-1;bsNotice('Seek timed out — following current audio');}else if(bsSeekPending.search||!data||!bsSeekPending.command||data.seekAck!==bsSeekPending.command)return;else {bsSeekPending=null;bsLast='';bsIndex=-1;bsFailures=0;bsNotice('Seek acknowledged at '+bsClock(data.time));if(bsCandidateAnchor?.key===data.key&&Math.abs(data.time-bsCandidateAnchor.time)<5&&st.queue[bsCandidateAnchor.index]===bsCandidateAnchor.item){bsIndex=bsCandidateAnchor.index;}bsCandidateAnchor=null;}}if(data?.player&&Date.now()-data.stamp<45000){st.paused=!!data.paused;st.playing=!data.paused;updatePlayButton();}if(!data||data.error||!data.cue){if(data?.error)bsLast=data.error;return;}if(Date.now()-data.stamp>45000)return;
-        const offset=(Number(cfg.biliOffsetMs)||0)/1000;if(offset){const track=bsTrackCache?.key===data.key?bsTrackCache:GM_getValue(BS+'-track',null);if(track?.key===data.key&&track.cues?.length){bsTrackCache=track;const time=data.time+offset;let lo=0,hi=track.cues.length;while(lo<hi){const m=(lo+hi)>>1;if(track.cues[m].from<=time)lo=m+1;else hi=m;}const i=Math.max(0,lo-1);data={...data,i,cue:track.cues[i],context:track.cues.slice(Math.max(0,i-1),i+3)};}}if(bsMemoTokens(data.cue.text).length<4)return;bsVisualCue=data.cue;const changed=data.key!==bsKey;const sig=data.key+':'+data.i;st.paused=!!data.paused;st.playing=!data.paused;updatePlayButton();if(sig===bsLast)return;const old=Number(bsLast.split(':').pop());const global=changed||bsIndex<0||Math.abs(data.i-old)>3||bsFailures>=2;bsKey=data.key;bsLast=sig;bsBusy=true;const serial=bsSeekSerial;
-        try{let hit=bsFind(data,global);if(!hit&&!global)hit=bsFind(data,true);if(!hit&&st.next&&(bsIndex>=st.queue.length-12||bsIndex<0&&bsFailures<2)&&!st.loading&&cfg.autoLoad){await loadChapter(st.next);if(!bsOn||!st.active||serial!==bsSeekSerial)return;hit=bsFind(data,true);}if(!hit){bsDiagnostic='No confident match — holding position';bsFailures++;return;}if(!bsOn||!st.active||serial!==bsSeekSerial)return;if(!global&&bsIndex>=0&&Math.abs(hit.i-bsIndex)>40&&bsFailures<2){bsFailures++;bsDiagnostic='Ignoring a distant repeat of this line — holding position';return;}bsFailures=0;bsDiagnostic=Math.round(hit.score*100)+'% · '+st.queue[hit.i].text;bsIndex=hit.i;if(st.index!==hit.i||!st.currentElement){st.index=hit.i;highlightCurrent();}bsPaintPhrase(st.queue[hit.i],data.cue);if(st.next&&cfg.autoLoad&&hit.i>=st.queue.length-8&&!st.loading)loadChapter(st.next);
+    async function bsReceive(data){if(data&&bsData&&data.stamp<bsData.stamp)return;bsData=data;if(!bsOn||!st.active||bsBusy)return;if(bsStartAtHome(data))return;if(bsSeekPending){if(Date.now()>bsSeekPending.until){bsSeekPending=null;bsLast='';bsIndex=-1;bsNotice('Seek timed out — following current audio');}else if(bsSeekPending.search||!data||!bsSeekPending.command||data.seekAck!==bsSeekPending.command)return;else {bsSeekPending=null;bsLast='';bsIndex=-1;bsFailures=0;bsHold=false;bsNotice('Seek acknowledged at '+bsClock(data.time));if(bsCandidateAnchor?.key===data.key&&Math.abs(data.time-bsCandidateAnchor.time)<5&&st.queue[bsCandidateAnchor.index]===bsCandidateAnchor.item){bsIndex=bsCandidateAnchor.index;}bsCandidateAnchor=null;}}if(data?.player&&Date.now()-data.stamp<45000){st.paused=!!data.paused;st.playing=!data.paused;updatePlayButton();}if(!data||data.error||!data.cue){if(data?.error)bsLast=data.error;return;}if(Date.now()-data.stamp>45000)return;
+        if(bsHold)return;const offset=(Number(cfg.biliOffsetMs)||0)/1000;if(offset){const track=bsTrackCache?.key===data.key?bsTrackCache:GM_getValue(BS+'-track',null);if(track?.key===data.key&&track.cues?.length){bsTrackCache=track;const time=data.time+offset;let lo=0,hi=track.cues.length;while(lo<hi){const m=(lo+hi)>>1;if(track.cues[m].from<=time)lo=m+1;else hi=m;}const i=Math.max(0,lo-1);data={...data,i,cue:track.cues[i],context:track.cues.slice(Math.max(0,i-1),i+3)};}}if(bsMemoTokens(data.cue.text).length<4){bsShortPaint(data);return;}bsVisualCue=data.cue;const changed=data.key!==bsKey;const sig=data.key+':'+data.i;st.paused=!!data.paused;st.playing=!data.paused;updatePlayButton();if(sig===bsLast)return;const old=Number(bsLast.split(':').pop());const global=changed||bsIndex<0||Math.abs(data.i-old)>3||bsFailures>=2;bsKey=data.key;bsLast=sig;bsBusy=true;const serial=bsSeekSerial;
+        try{let hit=bsFind(data,global);if(!hit&&!global)hit=bsFind(data,true);if(!hit&&st.next&&(bsIndex>=st.queue.length-12||bsIndex<0&&bsFailures<2)&&!st.loading&&cfg.autoLoad){await loadChapter(st.next);if(!bsOn||!st.active||serial!==bsSeekSerial)return;hit=bsFind(data,true);}if(!hit){bsDiagnostic='No confident match — holding position';bsFailures++;return;}if(!bsOn||!st.active||serial!==bsSeekSerial)return;if(bsIndex>=0&&!changed&&Math.abs(hit.i-bsIndex)>12){const strong=hit.len>=16&&hit.score>=.9&&hit.ctx>=.5,ok=bsFar&&hit.i>=bsFar.i-1&&hit.i<=bsFar.i+10;if(!strong&&!ok){bsFar={i:hit.i};bsFailures++;bsDiagnostic='Far match not confirmed yet — holding position';return;}}bsFar=null;bsFailures=0;bsDiagnostic=Math.round(hit.score*100)+'% · '+st.queue[hit.i].text;bsIndex=hit.i;if(st.index!==hit.i||!st.currentElement){st.index=hit.i;highlightCurrent();}bsPaintNear(hit.i,data.cue);if(st.next&&cfg.autoLoad&&hit.i>=st.queue.length-8&&!st.loading)loadChapter(st.next);
         }catch(e){bsDiagnostic='Matching error: '+e.message;console.error(e);}finally{bsBusy=false;bsReport();}}
     // Word highlighting inside one subtitle line. The line's start and end are known; the words
     // in between are placed by how long each should take, and then pinned to the narrator's real
@@ -11314,5 +13027,5847 @@ html.cx-reading body { margin: 0 !important; padding: 0 !important; max-width: n
     GM_addValueChangeListener(BS,(_n,_o,data)=>{if(data&&(data.tab==='offline')!==offline.on)return;bsReceive(data);}); GM_addValueChangeListener(BS+'-track',()=>{bsTrackCache=null;bsIndexed=null;});
     setInterval(()=>{if(bsOn&&st.active)bsReceive(bsFresh());},1000);
 
+    // =====================================
+    // Saved Edge narration (the userscript and the offline app)
+    // =====================================
+    // The reader asks a local Edge TTS server for every sentence. Downloads > Narration saves those sentences' audio
+    // ahead of time, a chapter at a time, and playback uses a saved clip before it asks the server. The userscript
+    // keeps clips in the website's own storage and can send them to the app; the app keeps its own copy, so a book
+    // plays with no server at all. A sentence with no saved clip goes to the server if one can be reached, and to
+    // the browser's own voice otherwise.
+
+    const narr = { db: null, up: null, upAt: 0, job: null, found: {} };
+    const NARR_DB = "cnr-narration-v1";
+
+    function narrOpen() {
+        return narr.db ||= new Promise((resolve, reject) => {
+            const r = indexedDB.open(NARR_DB, 2);
+            r.onupgradeneeded = () => {
+                const db = r.result;
+                if (!db.objectStoreNames.contains("clips")) db.createObjectStore("clips", { keyPath: "key" });
+                // Which chapters are complete in a voice, so the chapter list can say so without reading any clips.
+                if (!db.objectStoreNames.contains("meta")) db.createObjectStore("meta", { keyPath: "key" });
+            };
+            // Another tab still holding the older database open can block the upgrade; never wait on it.
+            r.onblocked = () => { narr.db = null; reject(new Error("Saved narration is busy in another tab")); };
+            r.onsuccess = () => { r.result.onversionchange = () => { r.result.close(); narr.db = null; }; resolve(r.result); };
+            r.onerror = () => { narr.db = null; reject(r.error); };
+        });
+    }
+    const narrReq = r => new Promise((resolve, reject) => { r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
+    const narrDone = tx => new Promise((resolve, reject) => { tx.oncomplete = () => resolve(); tx.onerror = tx.onabort = () => reject(tx.error); });
+
+    // The same sentence in either script is one clip: the key is the simplified form.
+    function narrCanon(text) { try { return convertScript(String(text), "simplified"); } catch { return String(text); } }
+    const narrKey = (text, voice = cfg.voice) => voice + "\n" + narrCanon(cleanTTSText(text));
+
+    // Playback must never wait on storage: if it does not answer quickly, the sentence goes to the server.
+    const narrLimit = (promise, ms = 2000) => Promise.race([promise, new Promise((_, no) => setTimeout(() => no(new Error("Storage did not answer")), ms))]);
+    // Saved clips are an extra: if storage is slow or blocked, give up on it for a minute so live voices never wait.
+    async function narrGet(text) {
+        if (narr.skipUntil > Date.now()) return null;
+        try {
+            const db = await narrLimit(narrOpen(), 600);
+            const row = await narrLimit(narrReq(db.transaction("clips").objectStore("clips").get(narrKey(text))), 600);
+            if (!row) return null;
+            const blob = new Blob([row.bytes], { type: row.mime || "audio/mpeg" });
+            alignedBoundaries.set(blob, row.boundaries || []);
+            return blob;
+        } catch { narr.skipUntil = Date.now() + 60000; narr.db = null; return null; }
+    }
+    async function narrHas(keys) {
+        const db = await narrOpen(), store = db.transaction("clips").objectStore("clips"), found = new Set();
+        await Promise.all(keys.map(async key => { if (await narrReq(store.count(key))) found.add(key); }));
+        return found;
+    }
+    async function narrPut(text, clip) {
+        const db = await narrOpen(), tx = db.transaction("clips", "readwrite");
+        tx.objectStore("clips").put({ key: narrKey(text), bytes: clip.bytes, mime: clip.mime, boundaries: clip.boundaries, voice: cfg.voice, at: Date.now() });
+        await narrDone(tx);
+    }
+    async function narrUsage() {
+        try {
+            const db = await narrOpen(), store = db.transaction("clips").objectStore("clips");
+            let count = 0, bytes = 0;
+            await new Promise((resolve, reject) => {
+                const cursor = store.openCursor();
+                cursor.onsuccess = () => { const c = cursor.result; if (!c) return resolve(); count++; bytes += c.value.bytes.byteLength; c.continue(); };
+                cursor.onerror = () => reject(cursor.error);
+            });
+            return { count, bytes };
+        } catch { return { count: 0, bytes: 0 }; }
+    }
+    async function narrClear() {
+        const db = await narrOpen(), tx = db.transaction(["clips", "meta"], "readwrite");
+        tx.objectStore("clips").clear();
+        tx.objectStore("meta").clear();
+        await narrDone(tx);
+    }
+    // A clip stored exactly as it arrived (from the app's inbox or a pack), keyed by its own key.
+    async function narrPutRaw(clips) {
+        const db = await narrOpen(), tx = db.transaction("clips", "readwrite"), store = tx.objectStore("clips");
+        for (const c of clips) store.put(c);
+        await narrDone(tx);
+    }
+    const narrMetaKey = (voice, book, chapter) => voice + "|" + book + "#" + chapter;
+    async function narrMeta(book, voice = cfg.voice) {
+        try {
+            const db = await narrOpen(), prefix = voice + "|" + book + "#";
+            const rows = await narrReq(db.transaction("meta").objectStore("meta").getAll(IDBKeyRange.bound(prefix, prefix + "\uffff")));
+            return new Map(rows.map(r => [r.chapter, r]));
+        } catch { return new Map(); }
+    }
+    // A finished chapter is noted with enough to list it later (book, title, where to open it, size), so Downloads can
+    // show what is saved even when this page's contents list does not include it.
+    async function narrMarkDone(source, chapter, keys) {
+        const info = source.chapters.find(c => c.id === chapter) || {};
+        const bytes = (await narrClips(keys)).reduce((n, c) => n + c.bytes.byteLength, 0);
+        const db = await narrOpen(), tx = db.transaction("meta", "readwrite");
+        tx.objectStore("meta").put({
+            key: narrMetaKey(cfg.voice, source.id, chapter), voice: cfg.voice, book: source.id, bookTitle: source.title, chapter, title: info.title || "",
+            urls: info.urls || null, origin: window.__cnrStandalone ? "" : location.origin, keys, bytes, at: Date.now()
+        });
+        await narrDone(tx);
+    }
+    async function narrMetaAll() {
+        try { const db = await narrOpen(); return await narrReq(db.transaction("meta").objectStore("meta").getAll()); } catch { return []; }
+    }
+    // Removes a chapter's narration: its note, and the clips no other saved chapter uses.
+    async function narrForget(record) {
+        const others = (await narrMetaAll()).filter(r => r.key !== record.key), used = new Set(others.flatMap(r => r.keys || []));
+        const db = await narrOpen(), tx = db.transaction(["clips", "meta"], "readwrite");
+        tx.objectStore("meta").delete(record.key);
+        for (const k of record.keys || []) if (!used.has(k)) tx.objectStore("clips").delete(k);
+        await narrDone(tx);
+        narr.cov = {};
+    }
+    async function narrClips(keys) {
+        const db = await narrOpen(), store = db.transaction("clips").objectStore("clips");
+        return (await Promise.all(keys.map(k => narrReq(store.get(k))))).filter(Boolean);
+    }
+
+    // ----- Reaching the TTS server -----
+    // The app goes through the launcher; the userscript talks to the server directly, like its playback does.
+    const narrBridge = path => new URL("../../__tts/" + path, location.href).href;
+    async function narrServerUp(force = false) {
+        if (!force && narr.up !== null && Date.now() - narr.upAt < 20000) return narr.up;
+        if (window.__cnrStandalone) {
+            try { narr.up = (await fetch(narrBridge("ping"), { cache: "no-store", signal: AbortSignal.timeout(3000) })).ok; } catch { narr.up = false; }
+        } else {
+            try { await http(TTS_URL.replace(/\/tts$/, "/"), { binary: false }).promise; narr.up = true; } catch (error) { narr.up = /^HTTP/.test(error.message); }
+        }
+        narr.upAt = Date.now();
+        return narr.up;
+    }
+    async function narrSynthesize(text, signal) {
+        const body = JSON.stringify({ text: cleanTTSText(text), voice: cfg.voice, rate: 0 });
+        let result;
+        if (window.__cnrStandalone) {
+            const r = await fetch(narrBridge("tts-aligned"), { method: "POST", headers: { "Content-Type": "application/json" }, body, signal });
+            if (!r.ok) throw new Error("HTTP " + r.status);
+            result = await r.json();
+        } else {
+            const r = await http(TTS_URL + "-aligned", { method: "POST", headers: { "Content-Type": "application/json" }, data: body }).promise;
+            result = JSON.parse(r.responseText);
+        }
+        const raw = atob(result.audio), bytes = new Uint8Array(raw.length);
+        for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+        if (!bytes.length) throw new Error("Empty audio");
+        return { bytes: bytes.buffer, mime: result.mime || "audio/mpeg", boundaries: result.boundaries || [] };
+    }
+
+    // What needs the internet or a local server stays off in the app (its settings leave these controls out).
+    if (window.__cnrStandalone) {
+        cfg.dictionaryEnabled = false; cfg.aiBackground = false;
+        if (!["auto", "browser"].includes(cfg.ttsEngine)) cfg.ttsEngine = "auto";
+    }
+
+    // The green dot on Play: only while saved narration is the audio being played now (not stopped, not following a Bilibili video, not the app's saved audio).
+    function narrDot() {
+        try {
+            if (!st.playing) narr.heard = null; // stopped: the next play announces its voice again
+            const bilibili = (typeof offline !== "undefined" && offline.on) || (typeof bsLive === "function" && bsLive());
+            const on = narr.heard === "saved" && st.playing && !st.paused && !bilibili;
+            if (st.root) st.root.dataset.narr = on ? "saved" : "";
+        } catch { }
+    }
+
+    // Which voice is being heard: the saved copy or one made just now. Shown once when it changes, and as a dot on the play button.
+    function narrNote(kind) {
+        if (narr.heard === kind) return;
+        narr.heard = kind;
+        narrDot();
+        setStatus(kind === "saved" ? nt("Playing saved narration", "正在播放已儲存的朗讀") : nt("Playing live narration", "正在播放即時朗讀"));
+    }
+
+    // ----- Playback: saved clip first, then the server, then the browser voice (the reader falls back by itself) -----
+    if (window.__cnrStandalone) {
+        requestAudio = function (text) {
+            const control = new AbortController();
+            const promise = (async () => {
+                const saved = await narrGet(text);
+                if (saved) { narrNote("saved"); return { response: saved }; }
+                if (!(await narrServerUp())) throw Object.assign(new Error(nt("This sentence is not saved and the voice server is not running", "此句未儲存，語音伺服器也未啟動")), { noRetry: true });
+                narrNote("live");
+                const clip = await narrSynthesize(text, control.signal);
+                const blob = new Blob([clip.bytes], { type: clip.mime });
+                alignedBoundaries.set(blob, clip.boundaries);
+                return { response: blob };
+            })();
+            return { promise, abort: () => control.abort() };
+        };
+    } else {
+        const live = requestAudio;
+        requestAudio = function (text) {
+            if (cfg.ttsEngine === "melo") return live(text);
+            let inner = null, aborted = false;
+            const promise = narrGet(text).catch(() => null).then(saved => {
+                if (saved) { narrNote("saved"); return { response: saved }; }
+                if (aborted) throw new Error("Cancelled");
+                narrNote("live");
+                inner = live(text);
+                return inner.promise.catch(error => {
+                    if (!aborted && !narr.warned) { narr.warned = true; setTimeout(() => { narr.warned = false; }, 20000); setStatus(nt("Voice server not reachable. Chapters saved on this device still play from the saved narration.", "無法連線語音伺服器。已儲存在此裝置的章節仍會以已儲存的朗讀播放。")); }
+                    throw error;
+                });
+            });
+            return { promise, abort: () => { aborted = true; inner?.abort(); } };
+        };
+    }
+
+    // ----- Where the chapters come from -----
+    // A source is { id, title, current, chapters: [{ id, title }], paragraphs(id) }. The app reads its saved book;
+    // the userscript reads the open book's contents, taking each chapter's text from what was saved for the app
+    // when it is there and from the website when it is not.
+    function narrBook() {
+        const m = location.pathname.match(/\/b\/([^/]+)\/(\d+)\.html$/);
+        return m ? { id: decodeURIComponent(m[1]), n: +m[2] } : null;
+    }
+    async function narrSource() {
+        if (window.__cnrStandalone) {
+            const where = narrBook();
+            const book = where && await CNRDB.book(where.id);
+            if (!book) return null;
+            return {
+                id: where.id, title: book.title, current: String(where.n),
+                chapters: book.list.map(([n, title]) => ({ id: String(n), title })),
+                paragraphs: async id => (await CNRDB.chapter(where.id, +id))?.paragraphs || null,
+                get local() { return this.paragraphs; }
+            };
+            // (the chapter text on this device is all there is, so it is also what coverage is worked out from)
+        }
+        try { await navLoadDirectory(); } catch { }
+        const rows = foldedCatalog(sortedCatalog());
+        const here = getVisibleChapterUrl() || location.href;
+        const bookId = appHash(navBook);
+        const store = narr.found[bookId] || (narr.found[bookId] = { list: [], text: new Map(), note: "", busy: false });
+        let chapters = rows.map(r => ({ id: r.urls[0], title: r.title, urls: r.urls }));
+        if (!chapters.length) chapters = [{ id: here, title: chapterPart(currentSection()?.querySelector("h2")?.textContent || bookTitle(document, location) || document.title || "").base, urls: [here] }];
+        // Chapters found by following "next chapter" links, for websites that give no full contents list.
+        const have = new Set(chapters.flatMap(c => c.urls));
+        for (const f of store.list) if (!f.urls.some(u => have.has(u))) { chapters.push({ id: f.id, title: f.title, urls: f.urls }); f.urls.forEach(u => have.add(u)); }
+        // Text saved on this device is listed too, even when this page's contents list does not include it.
+        try {
+            const savedRows = (await appIndex(bookId)).sort((a, b) => a.n - b.n).map(r => ({ url: r.url, title: r.title }));
+            for (const r of foldedCatalog(savedRows)) if (!r.urls.some(u => have.has(u))) { chapters.push({ id: r.urls[0], title: r.title, urls: r.urls }); r.urls.forEach(u => have.add(u)); }
+        } catch { }
+        // Chapters saved on earlier visits stay in the list even when this page's contents list lacks them.
+        for (const r of await narrMetaAll()) if (r.book === bookId && r.urls?.length && !r.urls.some(u => have.has(u))) { chapters.push({ id: r.chapter, title: r.title, urls: r.urls }); r.urls.forEach(u => have.add(u)); }
+        const order = c => navSequence(c.urls[0]) ?? navNumber(c.title);
+        if (chapters.length > 1) chapters = chapters.map((c, i) => [c, i]).sort((a, b) => (order(a[0]) - order(b[0])) || a[1] - b[1]).map(x => x[0]);
+        const current = (chapters.find(c => c.urls.includes(here)) || chapters[0])?.id || "";
+        const find = id => chapters.find(c => c.id === id);
+        return {
+            id: bookId, title: (bookTitle(document, location) || location.hostname).trim(), current, chapters, store,
+            canFindMore: !navDirectoryLoaded,
+            // Text already saved on this device (no website visit); null when a chapter was not saved.
+            local: async id => {
+                if (store.text.has(id)) return store.text.get(id);
+                const urls = find(id)?.urls || [];
+                return (urls.length > 1 ? await narrSavedPages(urls) : await narrSavedChapter(urls[0])) || null;
+            },
+            paragraphs: async id => {
+                if (store.text.has(id)) return store.text.get(id);
+                const urls = find(id)?.urls || [];
+                if (urls.length > 1) { const out = []; for (const u of urls) out.push(...(await narrPage(u)).paragraphs); return out.length ? out : null; }
+                return urls[0] ? (await narrReadChapter(urls[0])).paragraphs : null;
+            },
+            // Follows the next-chapter links from the last chapter listed, reading each one as it goes.
+            findMore: async count => {
+                if (store.busy) return;
+                store.busy = true; store.note = nt("Looking for the next chapters…", "尋找後續章節…");
+                downloadsRefresh();
+                let added = 0;
+                try {
+                    const last = chapters[chapters.length - 1];
+                    const tail = await narrReadChapter(last.urls[0]);
+                    let url = tail.next;
+                    const known = new Set([...chapters.flatMap(c => c.urls), ...tail.urls]);
+                    while (url && added < count && !known.has(url) && store.busy) {
+                        const read = await narrReadChapter(url);
+                        if (!read.paragraphs.length) break;
+                        const entry = { id: read.urls[0], title: read.title || nt("Chapter", "章節"), urls: read.urls };
+                        store.list.push(entry); store.text.set(entry.id, read.paragraphs);
+                        for (const u of read.urls) known.add(u);
+                        dlb.sel.add(entry.id);
+                        added++; navAddSaved(); store.note = nt(`Found ${added} of ${count}…`, `已找到 ${added}/${count}…`);
+                        downloadsRefresh();
+                        url = read.next;
+                        await new Promise(r => setTimeout(r, 150));
+                    }
+                    store.note = added ? nt(`Added ${plural(added, "chapter")} to the list and ticked them.`, `已加入 ${added} 章並勾選。`) : nt("There are no chapters after the last one listed.", "最後一章之後沒有更多章節。");
+                } catch (error) { store.note = nt("Stopped: ", "已停止：") + error.message + (added ? nt(` (${added} found first)`, `（已先找到 ${added} 章）`) : ""); }
+                store.busy = false;
+                downloadsRender();
+            }
+        };
+    }
+
+    // One page of a chapter: from the text saved on this device when it is there, otherwise from the website.
+    async function narrPage(url) { return (await appSavedChapter(url)) || appFetchChapter(url); }
+    // A whole chapter, from its first page to its last. Long chapters are cut into pages that the site marks
+    // "(1/2)", "(2/2)", and all of them are one chapter for narration, as they are in the saved text.
+    async function narrReadChapter(first) {
+        const urls = [], paragraphs = [];
+        let at = first, title = "", next = "";
+        for (let page = 0; page < 12 && at && !urls.includes(at); page++) {
+            const got = await narrPage(at);
+            urls.push(at); paragraphs.push(...got.paragraphs);
+            title = title || got.title; next = got.next || "";
+            const part = chapterPart(got.title);
+            if (!(part.total > 1 && part.part < part.total)) break;
+            at = got.next;
+        }
+        return { urls, paragraphs, title: chapterPart(title).base || title, next };
+    }
+    // The same, but only from text saved here: null if any page is missing.
+    async function narrSavedChapter(first) {
+        const out = [], seen = new Set();
+        for (let at = first; at && !seen.has(at) && seen.size < 12;) {
+            seen.add(at);
+            const got = await appSavedChapter(at);
+            if (!got) return null;
+            out.push(...got.paragraphs);
+            const part = chapterPart(got.title);
+            if (!(part.total > 1 && part.part < part.total)) break;
+            at = got.next;
+        }
+        return out.length ? out : null;
+    }
+    async function narrSavedPages(urls) {
+        const out = [];
+        for (const u of urls) { const got = await appSavedChapter(u); if (!got) return null; out.push(...got.paragraphs); }
+        return out.length ? out : null;
+    }
+
+    // ----- Saving a chapter's sentences -----
+    // The sentences are made the way the reader makes them, so the clips are the ones playback asks for.
+    function narrSentences(paragraphs) {
+        const seen = new Set(), out = [];
+        for (const paragraph of paragraphs) {
+            for (const piece of groupText(convertScript(filterReaderText(paragraph)))) {
+                const text = String(piece).trim();
+                if (!text || isEllipsisOnly(text) || !cleanTTSText(text)) continue;
+                const key = narrKey(text);
+                if (!seen.has(key)) { seen.add(key); out.push(text); }
+            }
+        }
+        return out;
+    }
+    const narrBytes = n => n >= 1048576 ? (n / 1048576 >= 10 ? Math.round(n / 1048576) : (n / 1048576).toFixed(1)) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
+
+    async function narrSave(source, ids) {
+        if (narr.job && !narr.job.finished) return;
+        const titles = new Map(source.chapters.map(c => [c.id, c.title]));
+        const job = narr.job = { book: source.id, ids: [...ids], chapter: 0, chapters: ids.length, done: 0, total: 0, failed: "", skipped: 0, run: 0, partial: [], dead: null, lastError: null, missing: 0, stop: false, finished: false, bytes: 0, completed: [], sent: "" };
+        const refresh = () => downloadsRefresh();
+        refresh();
+        try {
+            for (let c = 0; c < ids.length && !job.stop; c++) {
+                job.chapter = c + 1;
+                const paragraphs = await source.paragraphs(ids[c]).catch(() => null);
+                if (!paragraphs?.length) { job.missing++; continue; }
+                const sentences = narrSentences(paragraphs);
+                const keys = sentences.map(s => narrKey(s));
+                const have = await narrHas(keys);
+                const todo = sentences.filter(s => !have.has(narrKey(s)));
+                job.total += sentences.length; job.done += sentences.length - todo.length;
+                let next = 0, skipped = 0;
+                const worker = async () => {
+                    while (!job.stop && !job.dead && next < todo.length) {
+                        const text = todo[next++];
+                        let clip = null, last = null;
+                        for (let attempt = 1; attempt <= 4 && !clip && !job.stop; attempt++) {
+                            try { clip = await narrSynthesize(text); } catch (error) { last = error; if (attempt < 4) await new Promise(r => setTimeout(r, attempt * 1500)); }
+                        }
+                        if (job.stop) return;
+                        if (clip) {
+                            try { await narrPut(text, clip); } catch (error) { job.dead = error; return; }
+                            job.run = 0; job.done++; job.bytes += clip.bytes.byteLength;
+                        } else {
+                            // One sentence the server cannot make is skipped; a server that fails again and again ends the job.
+                            skipped++; job.skipped++; job.lastError = last;
+                            if (++job.run >= 6) { job.dead = last; return; }
+                            job.done++;
+                        }
+                        if (job.done % 5 === 0) refresh();
+                    }
+                };
+                await Promise.all([worker(), worker()]);
+                if (job.dead) throw job.dead;
+                if (!job.stop) { if (skipped) job.partial.push(ids[c]); else { await narrMarkDone(source, ids[c], keys); job.completed.push(ids[c]); } }
+                refresh();
+            }
+        } catch (error) {
+            const why = String(error?.message || error), real = /^HTTP 5\d\d|Network error|timed out|Failed to fetch/.test(why);
+            job.failed = nt("Stopped: the voice server kept failing", "已停止：語音伺服器持續出錯") + (real ? ` (${why}). ` + nt("Check that it is still running, then press Save to carry on.", "請確認它仍在運作，再按「儲存」繼續。") : ` (${why})`);
+        }
+        if (!job.failed && job.skipped && !job.stop) job.failed = nt(`${plural(job.skipped, "sentence")} could not be made (${String(job.lastError?.message || job.lastError)}). ${plural(job.partial.length, "chapter")} partly saved; press Save to try again.`, `有 ${job.skipped} 句無法製作（${String(job.lastError?.message || job.lastError)}），${job.partial.length} 章只儲存了一部分；按「儲存」可重試。`);
+        narr.cov = {};
+        job.finished = true;
+        narr.up = null;
+        refresh();
+        if (!window.__cnrStandalone && (job.completed.length || job.partial.length || job.done > 0) && typeof inboxAuto === "function") inboxAuto("narration", source, job.ids).then(refresh);
+    }
+
+    // A pack of the saved chapters' clips, ready for the app.
+    // Clips are found by the exact sentences, and how text is cut into sentences follows these settings. They travel
+    // with the narration so the other device cuts the text the same way.
+    const narrRuleKeys = ["grouping", "replaceRules", "removeLines"];
+    const narrTextRules = () => Object.fromEntries(narrRuleKeys.map(k => [k, cfg[k] ?? ""]));
+    function narrApplyRules(rules) {
+        let changed = false;
+        if (rules && typeof rules === "object") for (const k of narrRuleKeys) if (typeof rules[k] === "string" && rules[k] !== (cfg[k] ?? "")) { setSetting(k, rules[k], { apply: false }); changed = true; }
+        if (changed) narr.cov = {};
+        return changed;
+    }
+    async function narrPack(source, ids) {
+        const metas = await narrMeta(source.id);
+        // Every sentence of the chosen chapters that has a clip goes, so a chapter that is only partly narrated goes too.
+        const found = new Set();
+        for (const id of ids) {
+            const text = source.local ? await source.local(id).catch(() => null) : null;
+            if (text?.length) for (const s of narrSentences(text)) found.add(narrKey(s));
+            for (const k of metas.get(id)?.keys || []) found.add(k);
+        }
+        const keys = [...found];
+        const clips = await narrClips(keys);
+        const out = [];
+        for (const c of clips) {
+            const bytes = new Uint8Array(c.bytes);
+            let bin = "";
+            for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+            out.push({ key: c.key, voice: c.voice, mime: c.mime, boundaries: c.boundaries || [], audio: btoa(bin) });
+        }
+        return { format: "cnr-narration", v: 1, voice: cfg.voice, text: narrTextRules(), book: source.title, clips: out };
+    }
+
+    // ----- Which chapters are saved -----
+    // Worked out from the clips themselves wherever the chapter's text is on this device (the app always has it;
+    // the userscript has it for books saved for the app), so narration that arrived from elsewhere counts too.
+    // Chapters without local text are known from what the userscript noted when it saved them.
+    async function narrCount() {
+        try { const db = await narrOpen(); return await narrReq(db.transaction("clips").objectStore("clips").count()); } catch { return 0; }
+    }
+    narr.cov = {};
+    // What is saved is worked out from the clips and the chapters' text, which takes a while for hundreds of chapters.
+    // With no clips at all there is nothing to work out. `quick` answers at once (with what is known) and carries on
+    // in the background; the answer's `pending` promise settles when the real one is ready.
+    async function narrCoverage(source, { quick = false } = {}) {
+        const count = await narrCount(), key = source.id + "|" + cfg.voice + "|" + source.chapters.length;
+        const hit = narr.cov[key];
+        if (hit && hit.count === count) return hit;
+        if (!count) return narr.cov[key] = { count, done: new Set(), part: new Map() };
+        narr.covRun ||= {};
+        const run = narr.covRun[key] ||= (async () => {
+            const done = new Set(), part = new Map();
+            const noted = await narrMeta(source.id);
+            let i = 0;
+            for (const c of source.chapters) {
+                if (++i % 8 === 0) await new Promise(r => setTimeout(r));
+                const text = source.local ? await source.local(c.id).catch(() => null) : null;
+                if (text?.length) {
+                    const keys = narrSentences(text).map(s => narrKey(s));
+                    if (!keys.length) continue;
+                    const have = (await narrHas(keys)).size;
+                    if (have === keys.length) done.add(c.id); else if (have) part.set(c.id, Math.round(100 * have / keys.length));
+                } else if (noted.has(c.id)) done.add(c.id);
+            }
+            const result = narr.cov[key] = { count, done, part };
+            (narr.covLast ||= {})[source.id + "|" + cfg.voice] = result;
+            return result;
+        })().finally(() => { delete narr.covRun[key]; });
+        const last = narr.covLast?.[source.id + "|" + cfg.voice];
+        return quick ? { count, done: last?.done || new Set(), part: last?.part || new Map(), pending: run, stale: !!last } : run;
+    }
+
+    // ----- The Narration tab -----
+    function narrRow(parent, tag, cls) { const e = el(tag); e.className = cls; parent.append(e); return e; }
+
+    // The saved narration, by book (the Library tab). `current` says whether the tab is still the one on screen.
+    async function renderNarration(out, current) {
+        const [usage, source] = await Promise.all([narrUsage(), narrSource().catch(() => null)]);
+        if (!current()) return;
+        const job = narr.job, running = !!job && !job.finished;
+        const standalone = !!window.__cnrStandalone;
+        // ----- What is saved, by book (like the Bilibili audio list) -----
+        const cover = source ? await narrCoverage(source) : null;
+        const records = await narrMetaAll();
+        const have = new Set(records.map(r => r.key));
+        if (source && cover) for (const id of cover.done) {
+            const key = narrMetaKey(cfg.voice, source.id, id);
+            if (have.has(key)) continue;
+            const c = source.chapters.find(x => x.id === id);
+            records.push({ key, voice: cfg.voice, book: source.id, bookTitle: source.title, chapter: id, title: c?.title || "", urls: c?.urls || null, origin: window.__cnrStandalone ? "" : location.origin, keys: null, at: 0 });
+        }
+        const groups = new Map();
+        for (const r of records) {
+            if (!groups.has(r.book)) groups.set(r.book, { title: r.bookTitle || (source && r.book === source.id ? source.title : nt("Saved earlier", "先前儲存")), rows: [] });
+            groups.get(r.book).rows.push(r);
+        }
+        const place = r => source && r.book === source.id ? source.chapters.findIndex(c => c.id === r.chapter) : -1;
+        const ordered = [...groups].sort((a, b) => (b[0] === source?.id) - (a[0] === source?.id));
+        const voiceOf = key => (VOICES.find(v => v[0] === key) || [key, key])[1];
+        const root = new URL("../../", location.href);
+        for (const [book, group] of ordered) {
+            const card = el("section");
+            card.className = "cx-book-card open cx-narr-saved";
+            const head = narrRow(card, "div", "cx-book-head"), words = narrRow(head, "div", "cx-book-words");
+            const bytes = group.rows.reduce((n, r) => n + (r.bytes || 0), 0);
+            words.append(Object.assign(el("strong", group.title), { className: "cx-book-title" }),
+                el("small", nt(`${plural(group.rows.length, "chapter")} saved`, `已儲存 ${group.rows.length} 章`) + (bytes ? " · " + narrBytes(bytes) : "")));
+            const body = narrRow(card, "div", "cx-book-body"), rowsBox = narrRow(body, "div", "cx-book-chapters");
+            group.rows.sort((a, b) => (place(a) - place(b)) || (a.at - b.at));
+            for (const r of group.rows) {
+                const row = navRow(rowsBox, "cnr-saved-row");
+                const open = button(row, "", () => {
+                    if (standalone) location.href = new URL("b/" + encodeURIComponent(r.book) + "/" + r.chapter + ".html", root).href;
+                    else navJump(r.urls[0], null, { play: true });
+                });
+                open.className = "cnr-nav-entry cx-history";
+                const here = r.book === source?.id && String(r.chapter) === String(source?.current);
+                if (!standalone && !(r.urls?.length && r.origin === location.origin)) { open.disabled = true; open.title = nt("Saved from another website: open the book there", "儲存自其他網站，請到該網站開啟"); }
+                else open.title = nt("Open this chapter and play it from the saved narration", "開啟此章並以已儲存的朗讀播放");
+                const bits = [voiceOf(r.voice)];
+                if (r.bytes) bits.push(narrBytes(r.bytes));
+                if (r.at) bits.push(new Date(r.at).toLocaleDateString());
+                open.append(el("strong", (r.title || r.chapter) + (here ? nt("  · reading", "  · 閱讀中") : "")), el("small", bits.join(" · ")));
+                iconButton(row, "download", nt("Download this chapter as an audio file (mp3)", "下載此章為音訊檔（mp3）"), async () => {
+                    const keys = r.keys || narrSentences(await source.local(r.chapter) || []).map(x => narrKey(x));
+                    const clips = await narrClips(keys), ordered = keys.map(k => clips.find(c => c.key === k)).filter(Boolean);
+                    if (!ordered.length || ordered.some(c => !/mpeg|mp3/i.test(c.mime || ""))) { narr.sendNote = nt("This chapter's narration is not in a format that can be joined into one file.", "此章朗讀的格式無法合併為單一檔案。"); downloadsRender(); return; }
+                    const blob = new Blob(ordered.map(c => c.bytes), { type: "audio/mpeg" }), a = document.createElement("a");
+                    a.href = URL.createObjectURL(blob); a.download = ((r.title || r.chapter) + " " + voiceOf(r.voice)).replace(/[^\p{L}\p{N} ._-]/gu, "") + ".mp3";
+                    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+                }, "mini").classList.add("cnr-nav-file");
+                iconButton(row, "trash", nt("Delete this chapter's narration", "刪除此章朗讀"), async () => {
+                    if (running) return;
+                    const keys = r.keys || narrSentences(await source.local(r.chapter) || []).map(x => narrKey(x));
+                    await narrForget({ ...r, keys });
+                    downloadsRender();
+                }, "mini").classList.add("cnr-nav-delete");
+            }
+            out.append(card);
+        }
+        // ----- Storage -----
+        const kept = el("section");
+        kept.className = "cx-book-card open cx-narr-kept";
+        const kHead = narrRow(kept, "div", "cx-book-head"), kWords = narrRow(kHead, "div", "cx-book-words");
+        kWords.append(Object.assign(el("strong", nt("Narration on this device", "此裝置上的朗讀")), { className: "cx-book-title" }),
+            el("small", usage.count ? nt(`${plural(records.length, "chapter")} · ${narrBytes(usage.bytes)} in all`, `${records.length} 章 · 共 ${narrBytes(usage.bytes)}`) : nt("Nothing saved yet", "尚未儲存")));
+        const kBody = narrRow(kept, "div", "cx-book-body"), kRow = narrRow(kBody, "div", "cx-chips");
+        if (!standalone && source && typeof inboxSendNarration === "function")
+            textButton(kRow, nt("Send saved narration to the app", "將已儲存朗讀傳送到 App"), async () => {
+                const ids = [...(await narrMeta(source.id)).keys()];
+                narr.sendNote = nt("Sending to the app…", "傳送到 App 中…");
+                downloadsRender();
+                narr.sendNote = await inboxSendNarration(source, ids);
+                downloadsRender();
+            }, "chip").disabled = running || !usage.count;
+        textButton(kRow, nt("Delete all saved narration", "刪除全部已儲存的朗讀"), async () => {
+            if (!confirm(nt("Delete all saved narration from this device? Books and audio files stay.", "刪除此裝置上全部已儲存的朗讀？書籍與音訊檔會保留。"))) return;
+            await narrClear(); narr.job = null; downloadsRender();
+        }, "chip").disabled = !usage.count || running;
+        if (narr.sendNote) kBody.append(Object.assign(el("p", narr.sendNote), { className: "cx-history-hint" + pend(narr.sendNote) }));
+        out.append(kept);
+    }
+
+    // =====================================
+    // Downloads, "This book": one map of what a book has saved
+    // =====================================
+    // Text and voice are two lanes of one strip, so what is saved and what is missing can be seen at a glance.
+    // Drag on the lanes (or tick the list below) to choose chapters, then save them in one go.
+    // Bilibili audio is not chapter by chapter, so it stays on its own tab; here it is only counted.
+
+    const dlb = { book: "", sel: new Set(), start: 0, token: 0, want: { text: true, voice: true }, from: "1", to: "", count: 0, n: "10", hide: false, asked: false };
+    const DLB_WINDOW = 40;
+
+    function dlbBox(parent, tag, cls, text) {
+        const e = el(tag, text);
+        e.className = cls;
+        parent?.append(e);
+        return e;
+    }
+
+    function dlbCard(parent, title, sub, cls = "") {
+        const card = dlbBox(parent, "section", "cx-book-card open cx-dl-card " + cls);
+        const head = dlbBox(card, "div", "cx-book-head"), words = dlbBox(head, "div", "cx-book-words");
+        const strong = Object.assign(el("strong", title), { className: "cx-book-title" }), small = el("small", sub || "");
+        words.append(strong, small);
+        const body = dlbBox(card, "div", "cx-book-body");
+        return { card, head, words, strong, small, body };
+    }
+
+    async function renderBook(list, meta) {
+        meta.textContent = nt("What this book has saved, as one map: its text and its voice. Choose chapters, then save.", "以一張地圖顯示本書已儲存的文字與朗讀。選好章節後一次儲存。");
+        const token = ++dlb.token;
+        const current = () => token === dlb.token && downloads.tab === "book" && st.root?.querySelector("#cnr-downloads.open");
+        const scroll = list.scrollTop;
+        const appMode = !!window.__cnrStandalone;
+        const [up, source] = await Promise.all([narrServerUp(), narrSource().catch(() => null)]);
+        if (!current()) return;
+        const out = document.createDocumentFragment();
+        if (!source) {
+            dlbCard(out, nt("No book is open", "尚未開啟書籍"), appMode ? nt("Open a saved chapter, then come back here to save its narration.", "請先開啟已儲存的章節，再回到此處儲存朗讀。") : nt("Open a chapter of a book first.", "請先開啟一本書的章節。"));
+            list.replaceChildren(out);
+            return;
+        }
+
+        const chapters = source.chapters, ids = chapters.map(c => c.id), count = ids.length;
+        const at = Math.max(0, ids.indexOf(source.current));
+        const span = Math.min(DLB_WINDOW, count);
+        if (dlb.book !== source.id) Object.assign(dlb, { book: source.id, sel: new Set(source.current ? [source.current] : []), start: Math.max(0, at - 6), from: "1", to: String(count), count, hide: false });
+        if (dlb.count !== count) Object.assign(dlb, { count, to: String(count) });
+        for (const id of [...dlb.sel]) if (!ids.includes(id)) dlb.sel.delete(id);
+        const clampStart = s => Math.max(0, Math.min(count - span, s));
+        dlb.start = clampStart(dlb.start);
+
+        // What is saved. Text: this browser's copy (the offline app keeps the text of every book it has). Voice: the clips.
+        const bookId = appHash(navBook);
+        if (!appMode && appPack.loaded !== bookId) { appPack.loaded = bookId; appLoadSaved().then(appRender); }
+        const hasText = c => appMode || (!!c.urls?.length && c.urls.every(u => appPack.have.has(u)));
+        const cover = await narrCoverage(source, { quick: true });
+        if (!current()) return;
+        if (cover.pending) cover.pending.then(() => { if (current()) downloadsRender(); }).catch(() => { });
+        const hasVoice = c => cover.done.has(c.id), partVoice = c => cover.part.get(c.id) || 0;
+        const job = narr.job, voiceRunning = !!job && !job.finished, textRunning = appPack.state === "running", running = voiceRunning || textRunning;
+        const voiceName = (VOICES.find(v => v[0] === cfg.voice) || [cfg.voice, cfg.voice])[1];
+        const listed = navDirectoryLoaded && foldedCatalog(sortedCatalog()).length > 1;
+        const wantText = () => dlb.want.text && !appMode, wantVoice = () => dlb.want.voice;
+        const missing = c => (wantText() && !hasText(c)) || (wantVoice() && !hasVoice(c));
+
+        // ----- The map -----
+        const map = dlbCard(out, nt("What you have", "目前擁有"), `${source.title} · ${plural(count, "chapter")}${source.canFindMore ? nt(" known so far", "（已知）") : ""}${cover.pending ? nt(" · updating saved voice…", " · 正在更新已儲存朗讀…") : ""}`, "cx-dl-map");
+        if (cover.pending) { map.card.classList.add("loading"); map.words.append(Object.assign(el("i"), { className: "cx-dl-spin", role: "status", ariaLabel: nt("Updating", "更新中") })); }
+        const ov = dlbBox(map.body, "div", "cx-dl-ov");
+        ov.setAttribute("aria-hidden", "true");
+        const bins = Math.min(count, 96);
+        for (const kind of ["text", "voice"]) {
+            const strip = dlbBox(ov, "div", "cx-dl-strip cx-dl-" + kind);
+            const total = new Array(bins).fill(0), got = new Array(bins).fill(0);
+            chapters.forEach((c, i) => {
+                const b = Math.min(bins - 1, Math.floor(i * bins / count));
+                total[b]++;
+                got[b] += kind === "text" ? (hasText(c) ? 1 : 0) : hasVoice(c) ? 1 : partVoice(c) >= 10 ? partVoice(c) / 100 : 0;
+            });
+            for (let b = 0; b < bins; b++) { const cell = el("i"); cell.style.setProperty("--f", total[b] ? got[b] / total[b] : 0); strip.append(cell); }
+        }
+        const win = dlbBox(ov, "div", "cx-dl-win");
+
+        const pager = dlbBox(map.body, "div", "cx-dl-pager");
+        const prev = textButton(pager, "‹", () => { dlb.start = clampStart(dlb.start - span); drawWindow(); }, "chip");
+        prev.setAttribute("aria-label", nt("Earlier chapters", "前面的章節"));
+        const label = dlbBox(pager, "div", "cx-dl-range");
+        const next = textButton(pager, "›", () => { dlb.start = clampStart(dlb.start + span); drawWindow(); }, "chip");
+        next.setAttribute("aria-label", nt("Later chapters", "後面的章節"));
+
+        const lanes = dlbBox(map.body, "div", "cx-dl-lanes");
+        const cells = {};
+        for (const [kind, name] of [["text", nt("Text", "文字")], ["voice", nt("Voice", "朗讀")], ["pick", nt("Chosen", "已選")]]) {
+            const row = dlbBox(lanes, "div", "cx-dl-lane cx-dl-" + kind);
+            row.append(el("b", name));
+            const strip = dlbBox(row, "div", "cx-dl-cells");
+            cells[kind] = Array.from({ length: span }, () => strip.appendChild(el("i")));
+        }
+        const ruler = dlbBox(map.body, "div", "cx-dl-ruler");
+        const legend = dlbBox(map.body, "div", "cx-dl-legend");
+        for (const [cls, text] of [["all", nt("Saved", "已儲存")], ["some", nt("Partly saved (filled by how much)", "部分儲存（依比例填色）")], ["", nt("Not saved yet", "尚未儲存")], ["pick", nt("Chosen to save", "已選擇要儲存")], ["here", nt("You are reading here", "目前閱讀處")]]) { const s = el("span", text); s.className = cls; legend.append(s); }
+        legend.append(Object.assign(el("small", nt("Coloured = already saved. White in the Chosen lane = will be saved when you press Save. Drag across the lanes to choose a run of chapters, or tap one to add or remove it.", "有顏色＝已儲存。「已選」列中的白色＝按「儲存」時會儲存。在上方拖曳可選取一段章節，點一下可加入或移除。")), { className: "cx-dl-hint" }));
+
+        // Dragging on the lanes chooses a run of chapters; a tap adds or removes one.
+        const indexAt = e => { const r = cells.pick[0].parentNode.getBoundingClientRect(); return Math.max(0, Math.min(span - 1, Math.floor((e.clientX - r.left) / r.width * span))); };
+        let drag = null;
+        lanes.addEventListener("pointerdown", e => { if (e.button) return; drag = { a: indexAt(e), moved: false }; try { lanes.setPointerCapture(e.pointerId); } catch { } });
+        lanes.addEventListener("pointermove", e => {
+            if (!drag) return;
+            const b = indexAt(e);
+            if (b !== drag.a) drag.moved = true;
+            if (!drag.moved) return;
+            const lo = Math.min(drag.a, b), hi = Math.max(drag.a, b);
+            dlb.sel = new Set(chapters.slice(dlb.start + lo, dlb.start + hi + 1).map(c => c.id));
+            refresh();
+        });
+        const finish = e => {
+            if (!drag) return;
+            if (!drag.moved) { const c = chapters[dlb.start + drag.a]; dlb.sel.has(c.id) ? dlb.sel.delete(c.id) : dlb.sel.add(c.id); refresh(); }
+            drag = null;
+        };
+        lanes.addEventListener("pointerup", finish);
+        lanes.addEventListener("pointercancel", () => { drag = null; });
+        let moving = false;
+        const jump = e => { const r = ov.getBoundingClientRect(); dlb.start = clampStart(Math.round((e.clientX - r.left) / r.width * count - span / 2)); drawWindow(); };
+        ov.addEventListener("pointerdown", e => { moving = true; try { ov.setPointerCapture(e.pointerId); } catch { } jump(e); });
+        ov.addEventListener("pointermove", e => { if (moving) jump(e); });
+        ov.addEventListener("pointerup", () => { moving = false; });
+        ov.addEventListener("pointercancel", () => { moving = false; });
+
+        let windowMoved = null; // set once the list below exists: it follows the map above
+        const choose = fn => { dlb.sel = new Set(ids.filter((id, i) => fn(chapters[i], i))); refresh(); };
+        // "Next N from here" is the main way to choose. On a website with no contents list the chapters that are not
+        // known yet are found by following the next-chapter links, then chosen too.
+        const store = source.canFindMore ? source.store : null;
+        const pickFrom = (n, firstOne) => {
+            n = Math.max(1, Math.min(2000, Math.floor(Number(n)) || 1));
+            dlb.n = String(n);
+            const from = firstOne && listed ? 0 : at;
+            const have = Math.max(0, count - from);
+            dlb.sel = new Set(ids.slice(from, from + n));
+            dlb.start = clampStart(from - (firstOne ? 0 : 6));
+            drawWindow(); refresh();
+            if (store && n > have && !store.busy) source.findMore(Math.min(n - have, 2000));
+        };
+        const ask = dlbBox(map.body, "div", "cx-dl-choose");
+        ask.append(el("b", nt("Choose chapters", "選擇章節")));
+        const quick = dlbBox(ask, "div", "cx-chips cx-narr-quick");
+        for (const n of [10, 20, 50, 100]) textButton(quick, nt(`${n} from here`, `從本章起 ${n} 章`), () => pickFrom(n, false), "chip");
+        const line = dlbBox(ask, "div", "cx-chips cx-export-range");
+        const howMany = document.createElement("input");
+        howMany.type = "number"; howMany.min = "1"; howMany.max = "2000"; howMany.value = dlb.n || "10"; howMany.setAttribute("aria-label", nt("How many chapters", "章數"));
+        howMany.addEventListener("input", () => { dlb.n = howMany.value; });
+        const startAt = document.createElement("select");
+        startAt.setAttribute("aria-label", nt("Where to start", "起點"));
+        for (const [v, t] of [["here", nt("this chapter", "本章")], ...(listed ? [["first", nt("the first chapter", "第一章")]] : [])]) startAt.append(Object.assign(document.createElement("option"), { value: v, textContent: t }));
+        line.append(howMany, el("span", nt("chapters, starting at", "章，從")), startAt, textButton(line, nt("Choose", "選取"), () => pickFrom(howMany.value, startAt.value === "first"), "chip"));
+        const other = dlbBox(ask, "div", "cx-chips cx-narr-quick");
+        textButton(other, nt("Only what's missing", "只選缺少的"), () => choose(c => missing(c)), "chip");
+        if (listed) textButton(other, nt("Whole book", "整本書"), () => choose(() => true), "chip");
+        textButton(other, nt("None", "清除"), () => choose(() => false), "chip");
+        textButton(other, nt("Go to reading", "回到閱讀處"), () => { dlb.start = clampStart(at - 6); drawWindow(); scrollToChapter(at); }, "chip");
+        if (listed) {
+            const range = dlbBox(ask, "div", "cx-chips cx-export-range");
+            const box = (key, name) => { const b = document.createElement("input"); b.type = "number"; b.min = "1"; b.max = String(count); b.value = dlb[key]; b.setAttribute("aria-label", name); b.addEventListener("input", () => { dlb[key] = b.value; }); return b; };
+            range.append(el("span", nt("Or chapters", "或章節")), box("from", "from"), el("span", nt("to", "至")), box("to", "to"));
+            textButton(range, nt("Select", "選取"), () => {
+                const a = Math.max(1, Math.min(count, Number(dlb.from) || 1)), z = Math.max(a, Math.min(count, Number(dlb.to) || count));
+                dlb.sel = new Set(ids.slice(a - 1, z));
+                dlb.start = clampStart(a - 1);
+                drawWindow(); refresh();
+            }, "chip");
+        }
+        if (store) {
+            const more = dlbBox(ask, "div", "cx-narr-more");
+            more.append(Object.assign(el("p", nt("This website has no full contents list, so only chapters you have opened are on the map. Choosing more than that finds the following chapters by itself.", "此網站沒有完整目錄，地圖只有你開啟過的章節。選取更多章節時，會自動找出後面的章節。")), { className: "cx-history-hint" }));
+            if (store.busy) textButton(more, nt("Stop finding", "停止尋找"), () => { store.busy = false; }, "chip");
+            if (store.note) more.append(Object.assign(el("p", store.note), { className: "cx-history-hint" }));
+        }
+
+        // ----- What to save -----
+        const plan = dlbCard(out, "", "", "cx-narr-card cx-export-card cx-dl-plan");
+        const wants = dlbBox(plan.body, "div", "cx-dl-wants");
+        const wantRow = (kind, name, key) => {
+            const row = dlbBox(wants, "div", "cx-dl-want cx-dl-" + kind);
+            dlbBox(row, "span", "cx-dl-bar");
+            const words = dlbBox(row, "div", "cx-book-words");
+            words.append(el("strong", name));
+            const detail = el("small");
+            words.append(detail);
+            let toggle = null;
+            if (key) {
+                toggle = textButton(row, "", () => { dlb.want[key] = !dlb.want[key]; refresh(); }, "chip");
+                toggle.setAttribute("aria-pressed", String(dlb.want[key]));
+            }
+            return { row, detail, toggle };
+        };
+        const textRow = appMode ? null : wantRow("text", nt("Text", "文字"), "text");
+        const voiceRow = wantRow("voice", nt("Voice · ", "朗讀 · ") + voiceName, "voice");
+        const status = dlbBox(plan.body, "div", "cx-narr-status " + (up ? "ok" : "off"));
+        status.append(el("i"), el("span", up ? nt("Voice server found", "已找到語音伺服器")
+            : appMode ? nt("Voice server not found. Start your Edge TTS server, then open this app with the launcher.", "找不到語音伺服器。請先啟動 Edge TTS 伺服器，再用啟動檔開啟此 App。")
+                : nt("Voice server not found. Start your Edge TTS server (127.0.0.1:8765), then open this tab again.", "找不到語音伺服器。請先啟動 Edge TTS 伺服器（127.0.0.1:8765），再重新開啟此分頁。")));
+        const audioRow = wantRow("audio", nt("Audio · Bilibili", "音訊 · Bilibili"));
+        let audioParts = 0;
+        try { const novel = appMode ? null : offlineNovel().novel; audioParts = offline.parts.filter(p => p.state === "done" && (appMode || p.novel === novel)).length; } catch { }
+        if (!offline.loaded && !dlb.asked) { dlb.asked = true; offlineRefresh(); }
+        audioRow.detail.textContent = audioParts ? nt(`${plural(audioParts, "part")} saved for this book. Audio is saved by part, not by chapter.`, `本書已儲存 ${audioParts} 個分P。音訊以分P為單位儲存，不按章節。`) : nt("Nothing saved for this book. Audio is saved by part, not by chapter.", "本書尚無音訊。音訊以分P為單位儲存，不按章節。");
+        textButton(audioRow.row, nt("Open Audio", "開啟音訊"), () => downloadsOpen("audio"), "chip");
+
+        const summary = Object.assign(el("p"), { className: "cx-history-hint cx-narr-summary" });
+        plan.body.append(summary);
+        const action = dlbBox(plan.body, "div", "cx-chips");
+        let go = null;
+
+        if (running) {
+            const bar = dlbBox(plan.body, "div", "cx-narr-bar");
+            bar.append(el("i"));
+            if (textRunning) {
+                bar.firstChild.style.width = (appPack.total ? Math.round(100 * appPack.done / appPack.total) : 0) + "%";
+                plan.body.insertBefore(Object.assign(el("p", nt(`Saving text ${appPack.done} of ${appPack.total} · ${plural(appPack.fresh, "new chapter")} so far. Stop any time: nothing is lost.`, `儲存文字 ${appPack.done} / ${appPack.total} · 新增 ${appPack.fresh} 章。可隨時停止，已存的不會遺失。`)), { className: "cx-history-hint" }), action);
+                textButton(action, nt("Stop", "停止"), () => { appPack.stop = true; }, "primary");
+            } else {
+                bar.firstChild.style.width = (job.total ? Math.round(100 * job.done / job.total) : 0) + "%";
+                plan.body.insertBefore(Object.assign(el("p", nt(`Voice: chapter ${job.chapter} of ${job.chapters} · ${job.done} of ${job.total} sentences · ${narrBytes(job.bytes)} added. Stop any time: nothing is lost.`, `朗讀：第 ${job.chapter}/${job.chapters} 章 · ${job.done}/${job.total} 句 · 已增加 ${narrBytes(job.bytes)}。可隨時停止，已存的不會遺失。`)), { className: "cx-history-hint" }), action);
+                textButton(action, nt("Stop", "停止"), () => { job.stop = true; downloadsRender(); }, "primary");
+            }
+        } else {
+            go = textButton(action, "", () => save(), "primary");
+            const notes = [];
+            if (appPack.message && (appPack.state === "done" || appPack.state === "stopped" || appPack.state === "error")) notes.push([appPack.message, appPack.state === "error" ? "cx-offline-error" : ""]);
+            if (job?.finished && job.book === source.id) {
+                const text = job.failed || (job.stop ? nt(`Stopped. ${plural(job.completed.length, "chapter")} finished and kept; press Save to carry on.`, `已停止。完成並保存 ${job.completed.length} 章；按「儲存」可繼續。`)
+                    : nt(`Voice done. ${plural(job.completed.length, "chapter")} saved.`, `朗讀完成，已儲存 ${job.completed.length} 章。`));
+                notes.push([text + (job.missing ? nt(` ${job.missing} had no text to read.`, ` ${job.missing} 章沒有文字可讀。`) : "") + (job.sent ? " " + job.sent : ""), job.failed ? "cx-offline-error" : ""]);
+            }
+            if (typeof inbox !== "undefined" && inbox.note) notes.push([inbox.note, ""]);
+            for (const [text, cls] of notes) plan.body.append(Object.assign(el("p", text), { className: "cx-history-hint " + cls + pend(text) }));
+        }
+
+        const need = () => {
+            const picked = chapters.filter(c => dlb.sel.has(c.id));
+            const text = wantText() ? picked.filter(c => !hasText(c)) : [];
+            const voice = wantVoice() && up ? picked.filter(c => !hasVoice(c)) : [];
+            const some = new Set([...text, ...voice].map(c => c.id));
+            return { picked, text, voice, todo: some.size };
+        };
+        const updatePlan = () => {
+            const n = need();
+            plan.strong.textContent = n.picked.length ? nt(`Save for ${plural(n.picked.length, "chapter")}`, `為 ${n.picked.length} 章儲存`) : nt("Choose chapters on the map", "請在地圖上選擇章節");
+            plan.small.textContent = !n.picked.length ? nt("Pick “10 from here”, drag across the lanes, or tick chapters below.", "在上方拖曳、勾選下方章節，或使用快速選項。")
+                : n.todo ? nt(`${plural(n.todo, "chapter")} ${n.todo === 1 ? "still needs" : "still need"} saving`, `${n.todo} 章還需要儲存`) : nt("Everything chosen is already saved.", "所選內容都已儲存。");
+            if (textRow) {
+                textRow.toggle.setAttribute("aria-pressed", String(dlb.want.text)); textRow.toggle.textContent = dlb.want.text ? nt("On", "開") : nt("Off", "關");
+                textRow.row.classList.toggle("off", !dlb.want.text);
+                textRow.detail.textContent = !dlb.want.text ? nt("Not saved this time", "這次不儲存") : n.picked.length ? (n.text.length ? nt(`${plural(n.text.length, "chapter")} to fetch`, `需取得 ${n.text.length} 章`) : nt("Already saved", "已儲存")) : nt("Saved in this browser, kept when you close the page", "存在此瀏覽器，關閉頁面也會保留");
+            }
+            voiceRow.toggle.setAttribute("aria-pressed", String(dlb.want.voice)); voiceRow.toggle.textContent = dlb.want.voice ? nt("On", "開") : nt("Off", "關");
+            voiceRow.row.classList.toggle("off", !dlb.want.voice);
+            voiceRow.detail.textContent = !dlb.want.voice ? nt("Not saved this time", "這次不儲存") : !up ? nt("Waiting for the voice server", "等待語音伺服器") : n.picked.length ? (n.voice.length ? nt(`${plural(n.voice.length, "chapter")} to make`, `需製作 ${n.voice.length} 章`) : nt("Already saved", "已儲存")) : nt("Plays without waiting for the server", "播放時不必等待伺服器");
+            status.hidden = !dlb.want.voice;
+            summary.textContent = !n.picked.length ? nt("Tick the chapters to save.", "請勾選要儲存的章節。") : nt(`${plural(n.picked.length, "chapter")} selected`, `已選 ${n.picked.length} 章`);
+            if (go) {
+                go.textContent = !n.picked.length ? nt("Save chapters", "儲存章節") : n.todo === 0 ? nt("All selected chapters are saved", "所選章節都已儲存") : nt(`Save ${plural(n.todo, "chapter")}`, `儲存 ${n.todo} 章`);
+                go.disabled = n.todo === 0 || running;
+            }
+        };
+
+        // Text first (the voice reads it), then the voice.
+        const save = async () => {
+            const n = need();
+            if (!n.todo || running) return;
+            if (n.text.length) {
+                appPack.sel = new Set(n.picked.map(c => c.id));
+                if (!listed) appPack.count = String(Math.max(1, Math.max(...n.picked.map(c => ids.indexOf(c.id))) - at + 1));
+                await appSaveRun();
+                if (appPack.state !== "done") return;
+            }
+            if (n.voice.length) await narrSave(source, n.voice.map(c => c.id));
+        };
+
+        // ----- The chapters -----
+        const lc = dlbCard(out, nt("Chapters", "章節"), nt("Tick chapters here, or choose them on the map. A dot is filled when that part is saved.", "在此勾選章節，或在地圖上選取。圓點填滿代表該部分已儲存。"), "cx-dl-chapters");
+        const bar = dlbBox(lc.body, "div", "cx-chips");
+        const hide = textButton(bar, "", () => { dlb.hide = !dlb.hide; refresh(); }, "chip");
+        // Finding a place in a long book: jump to the chapter being read, to a chapter by its number, or slide through the whole list.
+        const jumpBar = dlbBox(lc.body, "div", "cx-dl-jump");
+        const jumpRow = dlbBox(jumpBar, "div", "cx-chips");
+        const goBox = document.createElement("input");
+        goBox.type = "number"; goBox.min = "1"; goBox.placeholder = nt("Chapter no.", "章號"); goBox.setAttribute("aria-label", nt("Go to chapter number", "前往章號"));
+        const slider = document.createElement("input");
+        slider.type = "range"; slider.min = "0"; slider.max = String(Math.max(0, count - 1)); slider.value = "0"; slider.step = "1";
+        slider.className = "cx-range";
+        slider.setAttribute("aria-label", nt("Move through the chapters", "瀏覽章節"));
+        const where = el("small", "");
+        where.className = "cx-dl-where";
+        const listBox = dlbBox(lc.body, "div", "cx-narr-list");
+        listBox.setAttribute("role", "group");
+        listBox.setAttribute("aria-label", nt("Chapters", "章節"));
+        const rows = new Map();
+        chapters.forEach((c, i) => {
+            const row = el("label");
+            row.className = "cx-narr-row";
+            const input = document.createElement("input");
+            input.type = "checkbox";
+            input.addEventListener("change", () => { input.checked ? dlb.sel.add(c.id) : dlb.sel.delete(c.id); refresh(); });
+            const title = el("span", c.title || nt(`Chapter ${i + 1}`, `第 ${i + 1} 章`));
+            title.className = "cx-narr-title";
+            row.append(input, title);
+            if (c.id === source.current) row.append(Object.assign(el("small", nt("Reading", "閱讀中")), { className: "cx-narr-badge" }));
+            if (!appMode && hasText(c)) row.append(Object.assign(el("small", nt("Text", "文字")), { className: "cx-narr-badge saved t" }));
+            if (hasVoice(c)) row.append(Object.assign(el("small", nt("Voice", "朗讀")), { className: "cx-narr-badge saved v" }));
+            else if (partVoice(c) >= 10) row.append(Object.assign(el("small", nt(`Voice ${partVoice(c)}%`, `朗讀 ${partVoice(c)}%`)), { className: "cx-narr-badge partial" }));
+            listBox.append(row);
+            rows.set(c.id, { row, input, c });
+        });
+
+        // ----- Where it is kept -----
+        const voiceCount = cover.done.size, voicePartly = cover.part.size;
+        if (!appMode && (appPack.saved.count || voiceCount || voicePartly)) {
+            const kept = dlbCard(out, nt("Where this book is kept", "本書存放位置"), [appPack.saved.count ? nt(`Text ${plural(appPack.saved.count, "chapter")} · ${offlineBytes(appPack.saved.bytes)}`, `文字 ${appPack.saved.count} 章 · ${offlineBytes(appPack.saved.bytes)}`) : "", (voiceCount || voicePartly) ? nt(`Voice ${plural(voiceCount, "chapter")}${voicePartly ? ` + ${voicePartly} partly` : ""}`, `朗讀 ${voiceCount} 章${voicePartly ? `＋${voicePartly} 章部分` : ""}`) : ""].filter(Boolean).join(" · ") + " · " + nt("on this device", "在此裝置"), "cx-dl-kept");
+            kept.body.append(Object.assign(el("p", nt("Send it to the app, or download the file and add it there (Choose book files).", "可直接傳送到 App，或下載檔案後在 App 內選擇書籍檔案加入。")), { className: "cx-history-hint" }));
+            const row = dlbBox(kept.body, "div", "cx-chips");
+            if (appPack.saved.count) {
+                textButton(row, nt("Send to the app", "傳送到 App"), () => inboxManual("book", bookId), "chip");
+                textButton(row, nt("Download file", "下載檔案"), () => appDownloadFile(), "chip");
+            }
+            if ((voiceCount || voicePartly) && typeof inboxSendNarration === "function") textButton(row, nt("Send saved narration to the app", "將已儲存朗讀傳送到 App"), async () => {
+                const full = await narrCoverage(source);
+                const saved = chapters.map(c => c.id).filter(id => full.done.has(id) || full.part.has(id));
+                narr.sendNote = nt("Sending to the app…", "傳送到 App 中…");
+                downloadsRender();
+                narr.sendNote = await inboxSendNarration(source, saved);
+                downloadsRender();
+            }, "chip").disabled = running;
+            if (narr.sendNote) kept.body.append(Object.assign(el("p", narr.sendNote), { className: "cx-history-hint" + pend(narr.sendNote) }));
+        }
+
+        // ----- Redrawing without rebuilding -----
+        function paintPicks() {
+            for (let k = 0; k < span; k++) {
+                const c = chapters[dlb.start + k];
+                cells.pick[k].className = (dlb.sel.has(c.id) ? "all" : "") + (c.id === source.current ? " here" : "");
+            }
+        }
+        function drawWindow() {
+            if (windowMoved) windowMoved();
+            win.style.left = (dlb.start / count * 100) + "%";
+            win.style.width = (span / count * 100) + "%";
+            label.textContent = nt(`Chapters ${dlb.start + 1}–${dlb.start + span} of ${count}`, `第 ${dlb.start + 1}–${dlb.start + span} 章，共 ${count} 章`);
+            prev.disabled = dlb.start <= 0;
+            next.disabled = dlb.start + span >= count;
+            ruler.replaceChildren(...[dlb.start + 1, Math.round(dlb.start + (span + 1) / 2), dlb.start + span].map(n => el("span", String(n))));
+            for (let k = 0; k < span; k++) {
+                const c = chapters[dlb.start + k], t = hasText(c), v = hasVoice(c), p = partVoice(c);
+                cells.text[k].className = t ? "all" : "";
+                cells.voice[k].className = v ? "all" : p >= 10 ? "some" : "";
+                cells.voice[k].style.setProperty("--f", p >= 10 ? p / 100 : 0);
+                const name = c.title || nt(`Chapter ${dlb.start + k + 1}`, `第 ${dlb.start + k + 1} 章`);
+                cells.text[k].title = cells.voice[k].title = cells.pick[k].title = name;
+            }
+            paintPicks();
+        }
+        const numberOf = i => { const c = chapters[i]; let n = NaN; try { n = typeof chapterNumber === "function" ? chapterNumber(c.urls?.[0] || c.id, c.title) : NaN; } catch { } return Number.isFinite(n) ? n : i + 1; };
+        const placeLabel = i => nt(`Chapter ${numberOf(i)} of ${count}`, `第 ${numberOf(i)} 章／共 ${count} 章`) + (chapters[i].title ? " · " + chapters[i].title : "");
+        let sliding = false, flashTimer = 0, holdUntil = 0, following = false;
+        const scrollToChapter = (i, centre = true, quiet = false) => {
+            i = Math.max(0, Math.min(count - 1, i));
+            let r = rows.get(chapters[i].id);
+            for (let k = i; r?.row.hidden && k < count; k++) r = rows.get(chapters[k].id); // a hidden (saved) chapter: the next one shown
+            if (!r) return;
+            const box = listBox.getBoundingClientRect(), at = r.row.getBoundingClientRect();
+            if (!following) { following = true; dlb.start = clampStart(i - 6); drawWindow(); following = false; } // the map above shows the same place
+            holdUntil = Date.now() + 400; // the scroll that follows is this jump: the slider and its label already say where it went
+            listBox.scrollTop += at.top - box.top - (centre ? (box.height - at.height) / 2 : 0);
+            if (!quiet) {
+                document.querySelectorAll(".cx-narr-row.found").forEach(n => n.classList.remove("found"));
+                r.row.classList.add("found");
+                clearTimeout(flashTimer); flashTimer = setTimeout(() => r.row.classList.remove("found"), 2200);
+            }
+            setSlider(i);
+        };
+        const setSlider = i => { slider.value = String(i); slider.style.setProperty("--fill", (count > 1 ? i / (count - 1) * 100 : 0) + "%"); where.textContent = placeLabel(i); };
+        const currentIndex = () => chapters.findIndex(c => c.id === source.current);
+        const syncSlider = () => {
+            if (sliding || Date.now() < holdUntil) { dlb.listScroll = { book: source.id, top: listBox.scrollTop }; return; }
+            const room = listBox.scrollHeight - listBox.clientHeight;
+            const i = room > 0 ? Math.round(listBox.scrollTop / room * (count - 1)) : 0;
+            setSlider(Math.max(0, Math.min(count - 1, i)));
+            dlb.listScroll = { book: source.id, top: listBox.scrollTop };
+        };
+        // Moving the map window (arrows, dragging the overview, Go to reading, "from here") brings the list to the same chapter.
+        windowMoved = () => { if (following) return; following = true; try { scrollToChapter(dlb.start, false, true); } finally { following = false; } };
+        textButton(jumpRow, nt("Reading now", "目前閱讀處"), () => { const i = currentIndex(); if (i >= 0) scrollToChapter(i); }, "chip").disabled = currentIndex() < 0;
+        jumpRow.append(goBox);
+        const goTo = () => {
+            const want = Number(goBox.value); if (!Number.isFinite(want) || want < 1) return;
+            let best = 0, gap = Infinity;
+            for (let i = 0; i < count; i++) { const d = Math.abs(numberOf(i) - want); if (d < gap) { gap = d; best = i; if (!d) break; } }
+            scrollToChapter(best);
+        };
+        goBox.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); goTo(); } });
+        textButton(jumpRow, nt("Go", "前往"), goTo, "chip");
+        jumpBar.append(slider, where);
+        slider.addEventListener("input", () => { sliding = true; scrollToChapter(Number(slider.value), false); });
+        slider.addEventListener("change", () => { sliding = false; });
+        slider.addEventListener("pointerup", () => { sliding = false; });
+        let frame = 0;
+        listBox.addEventListener("scroll", () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(syncSlider); }, { passive: true });
+        // After the list is on screen: keep the place it had before a refresh, or start at the chapter being read.
+        out.__settle = () => {
+            const keep = dlb.listScroll;
+            if (keep && keep.book === source.id) listBox.scrollTop = keep.top;
+            else { const i = currentIndex(); if (i > 6) scrollToChapter(i); }
+            syncSlider();
+        };
+        function refresh() {
+            paintPicks();
+            for (const { row, input, c } of rows.values()) {
+                const on = dlb.sel.has(c.id);
+                input.checked = on;
+                row.classList.toggle("picked", on);
+                row.hidden = dlb.hide && !missing(c);
+            }
+            const saved = chapters.filter(c => !missing(c)).length;
+            hide.setAttribute("aria-pressed", String(dlb.hide));
+            hide.textContent = dlb.hide ? nt(`Show saved chapters (${saved} hidden)`, `顯示已儲存章節（隱藏 ${saved} 章）`) : nt(`Hide saved chapters (${saved})`, `隱藏已儲存章節（${saved}）`);
+            hide.disabled = !dlb.hide && !saved;
+            updatePlan();
+        }
+        drawWindow();
+        refresh();
+        if (!current()) return;
+        list.replaceChildren(out);
+        list.scrollTop = scroll;
+        out.__settle?.();
+    }
+
+
+    // =====================================
+    // The library folder: from the userscript to the offline app
+    // =====================================
+    // The launcher keeps a "library" folder. The userscript puts what you saved there (a book's text, Bilibili audio,
+    // Edge narration) and the app takes it in by itself the next time one of its pages is open, then moves the file
+    // aside. Only this computer is involved: the launcher listens on 127.0.0.1 and only accepts the three file kinds.
+
+    const inbox = { state: "unknown", at: 0, note: "", editing: false, pulling: false, got: null };
+    const INBOX_ADDRESS = "cnr-app-address", INBOX_AUTO = "cnr-app-auto";
+    const inboxHeaders = { "X-CNR-Library": "1" };
+    const inboxClean = text => (String(text || "").replace(/[^\p{L}\p{N} ._-]/gu, "").trim().slice(0, 60)) || "book";
+
+    function inboxBase() {
+        const saved = String(GM_getValue(INBOX_ADDRESS, "") || "").trim().replace(/\/+$/, "");
+        return inboxValid(saved) ? saved : "http://localhost:8780";
+    }
+    function inboxValid(address) {
+        try { const u = new URL(address); return u.protocol === "http:" && ["localhost", "127.0.0.1"].includes(u.hostname) && !u.search && (u.pathname === "/" || u.pathname === ""); } catch { return false; }
+    }
+    const inboxAutoOn = () => GM_getValue(INBOX_AUTO, true) !== false;
+
+    // ---------- The userscript side: finding the app and sending ----------
+
+    async function inboxPing(force = false) {
+        if (window.__cnrStandalone) return false;
+        if (!force && Date.now() - inbox.at < 15000) return inbox.state === "up";
+        try {
+            const r = await http(inboxBase() + "/__library/ping", { headers: inboxHeaders }).promise;
+            inbox.state = JSON.parse(r.responseText).app === "novel-reader" ? "up" : "other";
+        } catch { inbox.state = "down"; }
+        inbox.at = Date.now();
+        return inbox.state === "up";
+    }
+    // Audio parts are large (tens of MB), so a send gets plenty of time, and one more try if it fails.
+    async function inboxPut(name, body) {
+        const send = () => http(inboxBase() + "/__library/put?name=" + encodeURIComponent(name), { method: "POST", timeout: 900000, headers: { ...inboxHeaders, "Content-Type": "application/octet-stream" }, data: body }).promise;
+        try { await send(); } catch { await new Promise(r => setTimeout(r, 800)); await send(); }
+    }
+    function inboxProgress(text) { inbox.note = text; downloadsRefresh(); }
+    const inboxDown = () => nt("The app was not found. Start it with its launcher, then try again.", "找不到 App。請先用啟動檔開啟它，再試一次。");
+
+    // The left panel for one book (bookmarks, notes, history, place), with each chapter's address turned into the number
+    // the app gives it. Chapters that were not saved cannot be opened in the app, so their entries stay behind.
+    async function inboxPanelPack(id, title) {
+        const number = new Map((await appIndex(id)).map(r => [r.url, r.n]));
+        const mine = book => typeof book === "string" && appHash(book) === id;
+        const keep = r => mine(r.book) && number.has(r.url);
+        const marks = navMarks().filter(keep).map(m => ({ ...m, n: number.get(m.url) }));
+        const notes = annotations().filter(keep).map(m => ({ ...m, n: number.get(m.url) }));
+        const chapters = Object.values(readStore(CHAPTERS_KEY, {})).filter(keep).map(e => ({ n: number.get(e.url), title: e.title, name: e.name, line: e.line, quote: e.quote, percent: e.percent, time: e.time }));
+        const at = Object.entries(readProgress()).find(([book, e]) => mine(book) && number.has(e.url));
+        const position = at ? { n: number.get(at[1].url), title: at[1].title, name: at[1].name, line: at[1].line, quote: at[1].quote, percent: at[1].percent, time: at[1].time, visited: (at[1].visited || []).filter(u => number.has(u)).map(u => number.get(u)) } : null;
+        if (!marks.length && !notes.length && !chapters.length && !position) return null;
+        return { format: "cnr-panel", v: 1, id, title, marks, notes, chapters, position, stats: readStore(STATS_KEY, {}) };
+    }
+    async function inboxSendBook(id) {
+        const pack = await appBuildPack(id);
+        if (!pack.chapters.length) return nt("Nothing saved to send.", "沒有可傳送的內容。");
+        await inboxPut(inboxClean(pack.title) + ".cnrbook.json", JSON.stringify(pack));
+        // Bookmarks, notes and history go too. An older launcher may not take this kind of file; the book is already there.
+        let extra = 0;
+        try { const panel = await inboxPanelPack(id, pack.title); if (panel) { await inboxPut(inboxClean(pack.title) + ".cnrpanel.json", JSON.stringify(panel)); extra = panel.marks.length + panel.notes.length + panel.chapters.length; } } catch { }
+        return nt(`Sent ${pack.title} (${plural(pack.chapters.length, "chapter")}${extra ? ", with its bookmarks, notes and history" : ""}) to the app.`, `已將《${pack.title}》（${pack.chapters.length} 章${extra ? "，含書籤、批註與紀錄" : ""}）傳送到 App。`);
+    }
+    async function inboxSendAllBooks() {
+        if (!(await inboxPing(true))) return inboxDown();
+        const mine = Object.entries(appIndexAll()).filter(([, b]) => b.origin === location.origin);
+        if (!mine.length) return nt("No books saved on this website to send.", "此網站沒有已保存的書可傳送。");
+        const done = [];
+        try { for (const [id] of mine) { inboxProgress(nt(`Sending book ${done.length + 1} of ${mine.length}…`, `傳送第 ${done.length + 1}/${mine.length} 本書…`)); await inboxSendBook(id); done.push(id); } }
+        catch (error) { return nt(`Sent ${done.length} of ${mine.length} books. Stopped: ${error.message}`, `已傳送 ${done.length}/${mine.length} 本書。已停止：${error.message}`); }
+        return nt(`Sent ${plural(done.length, "book")} to the app.`, `已傳送 ${done.length} 本書到 App。`);
+    }
+    async function inboxSendAudio(only = null) {
+        if (!(await inboxPing(true))) return inboxDown();
+        const parts = (only ? [only] : offline.parts).filter(p => p.state === "done");
+        if (!parts.length) return nt("No saved audio to send.", "沒有已儲存的音訊可傳送。");
+        let sent = 0;
+        try {
+            for (const part of parts) {
+                const { name, blob } = await offlineBuildPart(part);
+                inboxProgress(nt(`Sending audio ${sent + 1} of ${parts.length} (${offlineBytes(blob.size)}) — large files take a while…`, `傳送音訊 ${sent + 1}/${parts.length}（${offlineBytes(blob.size)}），檔案較大請稍候…`));
+                await inboxPut(name, blob); sent++;
+            }
+        } catch (error) { return nt(`Sent ${sent} of ${parts.length}. Stopped at part ${sent + 1}: ${error.message}. Press Send again to carry on.`, `已傳送 ${sent}/${parts.length}。在第 ${sent + 1} 個停止：${error.message}。再按「傳送」即可繼續。`); }
+        return nt(`Sent ${plural(sent, "audio part")} to the app.`, `已將 ${sent} 個音訊分P傳送到 App。`);
+    }
+    async function inboxSendNarration(source, ids) {
+        if (!(await inboxPing(true))) return inboxDown();
+        if (!ids.length) return nt("No saved narration to send.", "沒有已儲存的朗讀可傳送。");
+        let sent = 0, clips = 0;
+        try {
+            for (let at = 0; at < ids.length; at += 8) {
+                const pack = await narrPack(source, ids.slice(at, at + 8));
+                if (!pack.clips.length) continue;
+                const voice = (VOICES.find(v => v[0] === cfg.voice) || [cfg.voice, cfg.voice])[1];
+                await inboxPut(`${inboxClean(source.title)} narration ${inboxClean(voice)} ${source.id}-${at + 1}.cnrnarr.json`, JSON.stringify(pack));
+                sent += Math.min(8, ids.length - at); clips += pack.clips.length;
+            }
+        } catch (error) { return nt(`Sent ${plural(sent, "chapter")}. Stopped: ${error.message}`, `已傳送 ${sent} 章。已停止：${error.message}`); }
+        return nt(`Sent the narration of ${plural(sent, "chapter")} (${plural(clips, "sentence")}) to the app.`, `已將 ${sent} 章的朗讀（${clips} 句）傳送到 App。`);
+    }
+
+    // After something has been saved: send it if the app is there and sending by itself is on.
+    async function inboxAuto(kind, ...args) {
+        if (window.__cnrStandalone || !inboxAutoOn()) return;
+        if (!(await inboxPing(true))) { inbox.note = nt("The app was not running, so nothing was sent. Use Send when it is.", "App 未執行，所以未傳送。啟動後可按「傳送」。"); return; }
+        try {
+            inbox.note = kind === "book" ? await inboxSendBook(args[0]) : kind === "audio" ? await inboxSendAudio(args[0]) : await inboxSendNarration(...args);
+        } catch (error) { inbox.note = nt("Could not send: ", "無法傳送：") + error.message; }
+        if (kind === "narration" && narr.job) narr.job.sent = inbox.note;
+    }
+    async function inboxManual(kind, ...args) {
+        inbox.note = nt("Sending to the app…", "傳送到 App 中…");
+        downloadsRefresh();
+        if (!(await inboxPing(true))) inbox.note = inboxDown();
+        else try { inbox.note = kind === "book" ? await inboxSendBook(args[0]) : kind === "books" ? await inboxSendAllBooks() : await inboxSendAudio(args[0]); } catch (error) { inbox.note = nt("Could not send: ", "無法傳送：") + error.message; }
+        downloadsRefresh();
+    }
+
+    // ---------- The app side: taking in what arrived ----------
+
+    const inboxBin = text => { const raw = atob(text), out = new Uint8Array(raw.length); for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i); return out.buffer; };
+
+    // Only the launcher has a library folder. It says so on every page it serves, so nothing is asked of a server
+    // that has none (a plain web host, for one).
+    async function inboxLauncher() {
+        if (inbox.launcher === undefined) {
+            try { inbox.launcher = (await fetch(new URL("../../", location.href), { cache: "no-store", signal: AbortSignal.timeout(4000) })).headers.get("X-CNR-Launcher") === "1"; } catch { return false; }
+        }
+        return inbox.launcher;
+    }
+    async function inboxPull() {
+        if (!window.__cnrStandalone || inbox.pulling) return inbox.got;
+        if (!(await inboxLauncher())) { inbox.state = "down"; return inbox.got; }
+        inbox.pulling = true;
+        const got = { books: 0, chapters: 0, audio: 0, sentences: 0, failed: [], at: Date.now() };
+        try {
+            const base = new URL("../../__library/", location.href);
+            const files = await (await fetch(new URL("list", base), { cache: "no-store", signal: AbortSignal.timeout(4000) })).json();
+            const rank = n => /\.cnrbook\.json$/i.test(n) ? 0 : /\.cnrpanel\.json$/i.test(n) ? 1 : /\.cnrnarr\.json$/i.test(n) ? 2 : 3;
+            for (const { name } of files.sort((a, b) => rank(a.name) - rank(b.name))) {
+                try {
+                    const response = await fetch(new URL("file/" + encodeURIComponent(name), base), { cache: "no-store" });
+                    if (!response.ok) throw Error("HTTP " + response.status);
+                    if (rank(name) === 0) {
+                        const result = await CNRDB.add(JSON.parse(await response.text()));
+                        got.books++; got.chapters += result.added;
+                    } else if (rank(name) === 1) {
+                        got.panel = (got.panel || 0) + inboxApplyPanel(JSON.parse(await response.text()));
+                    } else if (rank(name) === 2) {
+                        const pack = JSON.parse(await response.text());
+                        if (pack.format !== "cnr-narration") throw Error("not a narration file");
+                        await narrPutRaw(pack.clips.map(c => ({ key: c.key, bytes: inboxBin(c.audio), mime: c.mime || "audio/mpeg", boundaries: c.boundaries || [], voice: c.voice || pack.voice, at: Date.now() })));
+                        got.sentences += pack.clips.length;
+                        if (narrApplyRules(pack.text)) got.rules = true;
+                        // Saved clips are found by voice, so the app reads in the voice they were made in.
+                        if (pack.voice && pack.voice !== cfg.voice && VOICES.some(v => v[0] === pack.voice)) { setSetting("voice", pack.voice, { apply: false }); got.voice = (VOICES.find(v => v[0] === pack.voice) || [])[1] || pack.voice; }
+                    } else {
+                        if (await offlineImportFile(await response.blob(), true)) got.audio++;
+                    }
+                    await fetch(new URL("done?name=" + encodeURIComponent(name), base), { method: "POST", headers: inboxHeaders });
+                } catch (error) { got.failed.push(`${name}: ${error.message}`); }
+            }
+            inbox.state = "up";
+        } catch { inbox.state = "down"; }
+        inbox.pulling = false; inbox.at = Date.now();
+        if (got.books || got.audio || got.sentences || got.panel || got.failed.length) { inbox.got = got; if (got.audio) offlineRefresh?.(); downloadsRefresh(); }
+        return got;
+    }
+
+    // ---------- The card in Downloads ----------
+
+    // Merges one book's left panel from the other side. What is already here is kept; only newer places and history replace it.
+    function inboxApplyPanel(pack) {
+        if (pack.format !== "cnr-panel" || !pack.id) throw Error("not a panel file");
+        const base = new URL("../../", location.href), url = n => new URL("b/" + encodeURIComponent(pack.id) + "/" + n + ".html", base).href;
+        const book = navBookKey(url(1));
+        const put = r => { const { n, ...rest } = r; return { ...rest, book, url: url(n) }; };
+        const marks = (pack.marks || []).filter(m => m.id && Number.isFinite(m.n)).map(put), notes = (pack.notes || []).filter(m => m.id && Number.isFinite(m.n)).map(put);
+        if (marks.length) navSave(mergeById(navMarks(), marks));
+        if (notes.length) annotationSave(mergeById(annotations(), notes));
+        const log = readStore(CHAPTERS_KEY, {});
+        for (const e of pack.chapters || []) if (Number.isFinite(e.n)) { const key = book + "|" + url(e.n); if (!(log[key]?.time >= e.time)) log[key] = { book, url: url(e.n), title: e.title, name: e.name, line: e.line, quote: e.quote, percent: e.percent, time: e.time }; }
+        writeStore(CHAPTERS_KEY, log);
+        const p = pack.position, progress = readProgress();
+        if (p && Number.isFinite(p.n) && !(progress[book]?.time >= p.time)) {
+            progress[book] = { url: url(p.n), line: p.line, quote: p.quote, title: p.title, name: p.name, percent: p.percent, time: p.time, visited: [...new Set([...(progress[book]?.visited || []), ...(p.visited || []).map(url), url(p.n)])] };
+            writeStore(PROGRESS_KEY, progress);
+            try { localStorage.setItem("cnr-last-" + pack.id, new URL(url(p.n)).pathname); } catch { }
+        }
+        const stats = readStore(STATS_KEY, {});
+        for (const [day, seconds] of Object.entries(pack.stats || {})) if (Number.isFinite(seconds)) stats[day] = Math.max(stats[day] || 0, seconds);
+        writeStore(STATS_KEY, stats);
+        return marks.length + notes.length + (pack.chapters || []).length + (p ? 1 : 0);
+    }
+
+    function inboxText(got) {
+        const parts = [];
+        if (got.books) parts.push(nt(`${plural(got.books, "book")} (${plural(got.chapters, "chapter")})`, `${got.books} 本書（${got.chapters} 章）`));
+        if (got.audio) parts.push(nt(plural(got.audio, "audio part"), `${got.audio} 個音訊分P`));
+        if (got.sentences) parts.push(nt(plural(got.sentences, "narrated sentence"), `${got.sentences} 句朗讀`));
+        if (got.panel) parts.push(nt("bookmarks, notes and history", "書籤、批註與紀錄"));
+        return parts.length ? nt("Added from the library folder: ", "已從資料夾加入：") + parts.join(", ") + "." + (got.voice ? nt(` The voice was set to ${got.voice} to match the narration.`, ` 語音已設為 ${got.voice} 以配合朗讀。`) : "") + (got.rules ? nt(" Sentence grouping and text rules were matched to the userscript so the saved narration lines up.", " 已將分句與文字規則設成與使用者腳本相同，已儲存的朗讀才能對上。") : "") : "";
+    }
+
+    function inboxCard() {
+        const card = el("section");
+        card.className = "cx-book-card open cx-inbox-card";
+        const head = el("div"), words = el("div");
+        head.className = "cx-book-head"; words.className = "cx-book-words";
+        const body = el("div");
+        body.className = "cx-book-body";
+        const row = el("div");
+        row.className = "cx-chips";
+        const note = text => body.append(Object.assign(el("p", text), { className: "cx-history-hint" }));
+        const app = !!window.__cnrStandalone;
+        const state = inbox.state;
+        words.append(Object.assign(el("strong", app ? nt("Library folder", "資料夾匯入") : nt("Send to the offline app", "傳送到離線 App")), { className: "cx-book-title" }));
+        const dot = el("span"); dot.className = "cx-inbox-dot " + (state === "up" ? "ok" : state === "unknown" ? "" : "off");
+        if (app) {
+            words.append(el("small", nt("Books and narration you save in the userscript are added here by themselves. Bilibili audio is not sent: save the file with its download button and add it here with Add audio file.", "在使用者腳本儲存的書與朗讀會自動加入這裡。Bilibili 音訊不會傳送：請用下載鈕存成檔案，再用「加入音訊檔」加入。")));
+            head.append(words, dot);
+            if (inbox.got) note(inboxText(inbox.got) + (inbox.got.failed.length ? " " + nt("Could not add: ", "無法加入：") + inbox.got.failed.join("; ") : ""));
+            else if (state === "up") note(nt("Nothing new in the library folder.", "資料夾內沒有新檔案。"));
+            else if (state === "down") note(nt("The launcher's library folder could not be reached.", "無法連到啟動程式的資料夾。"));
+            textButton(row, nt("Check now", "立即檢查"), async () => { inbox.got = null; await inboxPull(); downloadsRender(); }, "chip");
+        } else {
+            const where = inboxBase().replace(/^http:\/\//, "");
+            words.append(el("small", state === "up" ? nt(`Connected to the app at ${where}`, `已連接 ${where} 的 App`) : state === "other" ? nt(`Something else answers at ${where}`, `${where} 上不是此 App`) : state === "down" ? nt(`The app was not found at ${where}`, `在 ${where} 找不到 App`) : nt("Looking for the app…", "尋找 App 中…")));
+            head.append(words, dot);
+            if (state !== "up" && state !== "unknown") note(nt("Start the app with its launcher (start-linux-mac.sh or start-windows.bat). Saved files are then sent when you press Send, or by themselves if automatic sending is on.", "請用啟動檔開啟 App（start-linux-mac.sh 或 start-windows.bat）。之後按「傳送」，或開啟自動傳送即可。"));
+            if (inbox.note) note(inbox.note);
+            if (downloads.tab !== "audio" && Object.values(appIndexAll()).some(b => b.origin === location.origin))
+                textButton(row, nt("Send all saved books", "傳送所有已保存的書"), () => inboxManual("books"), "chip");
+            textButton(row, nt("Check again", "重新檢查"), async () => { inbox.state = "unknown"; downloadsRender(); await inboxPing(true); downloadsRender(); }, "chip");
+            const auto = textButton(row, inboxAutoOn() ? nt("Send automatically: on", "自動傳送：開") : nt("Send automatically: off", "自動傳送：關"), () => { GM_setValue(INBOX_AUTO, !inboxAutoOn()); downloadsRender(); }, "chip");
+            auto.setAttribute("aria-pressed", String(inboxAutoOn()));
+            textButton(row, nt("Change address", "更改位址"), () => { inbox.editing = !inbox.editing; downloadsRender(); }, "chip");
+            if (inbox.editing) {
+                const form = el("div");
+                form.className = "cx-chips cx-rename";
+                const input = document.createElement("input");
+                input.type = "text"; input.value = inboxBase(); input.setAttribute("aria-label", nt("App address", "App 位址"));
+                const save = () => {
+                    const value = input.value.trim().replace(/\/+$/, "");
+                    if (!inboxValid(value)) { input.setCustomValidity("x"); input.title = nt("Use an address like http://localhost:8780", "請使用如 http://localhost:8780 的位址"); input.reportValidity?.(); return; }
+                    GM_setValue(INBOX_ADDRESS, value); inbox.editing = false; inbox.state = "unknown"; downloadsRender(); inboxPing(true).then(downloadsRender);
+                };
+                input.addEventListener("keydown", e => { if (e.key === "Enter") save(); });
+                form.append(input);
+                textButton(form, nt("Save", "儲存"), save, "primary");
+                body.append(form, Object.assign(el("p", nt("Only localhost or 127.0.0.1 is accepted.", "只接受 localhost 或 127.0.0.1。")), { className: "cx-history-hint" }));
+            }
+        }
+        body.append(row);
+        card.append(head, body);
+        return card;
+    }
+
+    // Looks for the app (userscript) or for new files (app) when Downloads opens, and again when the page returns.
+    function inboxCheck() {
+        if (window.__cnrStandalone) inboxPull().then(() => downloadsRefresh());
+        else inboxPing(true).then(downloadsRefresh);
+    }
+    function inboxStart() {
+        if (!window.__cnrStandalone) return;
+        inboxPull();
+        document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") inboxPull(); });
+    }
+
+    // =====================================
+    // Companion pictures: a comic beside the novel
+    // =====================================
+    // The strips of a comic chapter (sent by the Manhua Strip Sender to the launcher) are shown in a column on the right, and
+    // follow the reading. A "link" ties one sentence of the novel to one place in a comic chapter; between two links the
+    // picture moves in proportion. Before the first and after the last link it holds still, or drifts a little at the pace the
+    // links showed, but never assumes that the comic starts and ends where the novel chapter does (it usually does not).
+    // The links are saved with the book, so they cost nothing to read back, and nothing here runs while the panel is closed.
+
+    const COMPANION_KEY = "cnr-companion-v1", COMPANION_LINKS = "cnr-companion-links-v1";
+    const comp = {
+        box: null, scroller: null, sets: [], set: "", chapter: "", meta: null, urls: new Map(), observer: null, loading: 0,
+        follow: true, manual: false, lastKey: "", note: "", drag: null, timer: 0,
+        hideTop: false, openGroups: new Set(), pick: null, scenes: null, scenesFor: "", onlyFree: false
+    };
+
+    const compState = () => { try { return JSON.parse(GM_getValue(COMPANION_KEY, "{}")) || {}; } catch { return {}; } };
+    const compSave = patch => GM_setValue(COMPANION_KEY, JSON.stringify({ ...compState(), ...patch }));
+    // Which comic and chapter a book uses is remembered per book, so opening another book never carries the last one's comic.
+    const compBookState = () => compState().books?.[navBook] || {};
+    const compSaveBook = patch => { const s = compState(); const books = { ...(s.books || {}) }; books[navBook] = { ...(books[navBook] || {}), ...patch }; GM_setValue(COMPANION_KEY, JSON.stringify({ ...s, books })); };
+    const compAll = () => { try { return JSON.parse(GM_getValue(COMPANION_LINKS, "{}")) || {}; } catch { return {}; } };
+    const compLinks = () => (compAll()[navBook]?.[comp.set] || []);
+    function compSetLinks(links) {
+        const all = compAll();
+        all[navBook] = { ...(all[navBook] || {}), [comp.set]: links };
+        GM_setValue(COMPANION_LINKS, JSON.stringify(all));
+        comp.marks = "";
+    }
+    const compWidth = () => Math.max(280, Math.min(Math.round(innerWidth * ((compState().width || 42) / 100)), innerWidth - 420));
+
+    // ---------- Where the reader is ----------
+
+    function compPosition() {
+        const target = markTarget();
+        const section = target?.closest?.(".cnr-chapter");
+        if (!section) return null;
+        const items = [...section.querySelectorAll(".cnr-sentence")];
+        const line = items.indexOf(target);
+        if (line < 0) return null;
+        const g = compGlobal().get(section.dataset.url);
+        return { url: section.dataset.url, line, count: items.length, g: (g || 0) + line, quote: target.textContent.trim().slice(0, 30) };
+    }
+    // How far the reading position is past the last place that is linked or has a picture (in sentences); null: nothing is.
+    function compGap(pos, set = comp.set) {
+        const global = compGlobal();
+        let last = null;
+        const see = x => { const g = global.get(x.url); if (g !== undefined && (last === null || g + x.line > last)) last = g + x.line; };
+        (compAll()[navBook]?.[set] || []).forEach(see);
+        (compPicsAll()[navBook]?.[set] || []).forEach(see);
+        return last === null ? null : pos.g - last;
+    }
+    // Where each loaded novel chapter starts, counted in sentences, so a place in one chapter can be ordered against another's.
+    function compGlobal() {
+        const out = new Map();
+        let n = 0;
+        for (const section of document.querySelectorAll(".cnr-chapter")) {
+            if (section.dataset.url) out.set(section.dataset.url, n);
+            n += section.querySelectorAll(".cnr-sentence").length;
+        }
+        return out;
+    }
+
+    // A link remembers where on the strips the picture was (a, 0..1 down the whole chapter); the scroll position that shows
+    // that place about a third of the way down the column is worked out from the size of the column now.
+    const COMP_FOCUS = 0.35;
+    function compAtoY(a) {
+        const sc = comp.scroller;
+        if (!sc || sc.scrollHeight <= sc.clientHeight) return 0;
+        return Math.max(0, Math.min(1, (a * sc.scrollHeight - COMP_FOCUS * sc.clientHeight) / (sc.scrollHeight - sc.clientHeight)));
+    }
+    const compLinkY = l => (l.a !== undefined ? compAtoY(l.a) : l.y);
+
+    // Where in the comic a place in the novel is. Only the links decide: between two links of one comic chapter the picture moves
+    // in proportion; outside them it holds, or drifts at the pace the links showed for at most DRIFT sentences.
+    const COMP_DRIFT = 15;
+    function compOrdered(links, global) {
+        return links.map(l => ({ l, g: global.has(l.url) ? global.get(l.url) + l.line : null })).filter(x => x.g !== null).sort((x, y) => x.g - y.g);
+    }
+    function compResolve(pos, links = compLinks(), global = compGlobal()) {
+        const list = compOrdered(links.filter(l => !comicIsSkipped(comp.set, l.chapter)), global);
+        if (!list.length || pos.g === undefined) return null;
+        const clamp = v => Math.max(0, Math.min(1, v));
+        let prev = null, next = null;
+        for (const x of list) { if (x.g <= pos.g) prev = x; else { next = x; break; } }
+        const y = x => compLinkY(x.l);
+        // The pace: how far the picture moves per sentence between neighbouring links of one comic chapter.
+        const pace = chapter => {
+            const rates = [];
+            for (let i = 1; i < list.length; i++) {
+                const p = list[i - 1], q = list[i];
+                if (p.l.chapter === chapter && q.l.chapter === chapter && q.g > p.g && y(q) > y(p)) rates.push((y(q) - y(p)) / (q.g - p.g));
+            }
+            rates.sort((m, n) => m - n);
+            return rates.length ? rates[rates.length >> 1] : 0;
+        };
+        // Never past the end of the story in a comic chapter (the thank-you page and adverts that close it).
+        const cap = (chapter, v) => { const end = comp.ends?.get(comp.set + "\n" + chapter); return end === undefined ? v : Math.min(v, compAtoY(end)); };
+        if (prev && next && prev.l.chapter === next.l.chapter) {
+            const t = (pos.g - prev.g) / Math.max(1, next.g - prev.g);
+            return { chapter: prev.l.chapter, y: cap(prev.l.chapter, clamp(y(prev) + (y(next) - y(prev)) * t)) };
+        }
+        if (prev && pos.g - prev.g <= 2 * COMP_DRIFT) return { chapter: prev.l.chapter, y: cap(prev.l.chapter, clamp(y(prev) + pace(prev.l.chapter) * Math.min(pos.g - prev.g, COMP_DRIFT))) };
+        // Well past the last link of a chapter: its next link elsewhere leads, or nothing does (the chapter is used up, so the
+        // picture is not pulled back to it).
+        if (!next) return null;
+        return { chapter: next.l.chapter, y: cap(next.l.chapter, clamp(y(next) - pace(next.l.chapter) * Math.min(next.g - pos.g, COMP_DRIFT))) };
+    }
+
+    // ---------- The launcher ----------
+
+    async function compGet(path, binary) {
+        const r = await http(inboxBase() + path, { headers: inboxHeaders, binary: !!binary, timeout: 60000 }).promise;
+        return binary ? r.response : JSON.parse(r.responseText);
+    }
+    const compPath = (set, chapter) => "set=" + encodeURIComponent(set) + "&chapter=" + encodeURIComponent(chapter);
+
+    async function compRefreshList() {
+        try {
+            const got = await compGet("/__visual/list");
+            if (!Array.isArray(got)) throw Error("not a list");
+            comp.sets = got;
+            comp.error = "";
+        } catch {
+            comp.sets = [];
+            comp.error = nt("The launcher was not found. Start it to see the pictures.", "找不到啟動程式。請先啟動它。");
+        }
+        const sorted = s => s.chapters.sort((a, b) => (a.index ?? 1e9) - (b.index ?? 1e9) || a.title.localeCompare(b.title, "zh", { numeric: true }));
+        comp.sets.forEach(sorted);
+    }
+    const compChaptersAll = () => comp.sets.find(s => s.set === comp.set)?.chapters || [];
+    const compChapters = () => compChaptersAll().filter(c => !comicIsSkipped(comp.set, c.key));
+
+    async function compOpenChapter(chapter, y) {
+        const token = ++comp.loading;
+        comp.chapter = chapter;
+        comp.meta = null;
+        comp.scenes = null;
+        if (!comp.scroller) return;
+        // Changing chapter fades the old view out and the new one in, instead of jumping.
+        const fade = !!comp.meta || comp.scroller.childElementCount > 0;
+        if (fade && compChapterStyle() !== "none") { comp.scroller.classList.remove("cc-entering"); comp.scroller.classList.add("cc-fading"); await new Promise(r => setTimeout(r, 180)); if (token !== comp.loading) return; }
+        comp.scroller.replaceChildren();
+        for (const url of comp.urls.values()) URL.revokeObjectURL(url);
+        comp.urls.clear();
+        comp.observer?.disconnect();
+        if (!chapter) return compRender();
+        try {
+            const meta = await compGet("/__visual/meta?" + compPath(comp.set, chapter));
+            if (token !== comp.loading) return;
+            comp.meta = meta;
+            compBuildStrips(meta);
+            compSaveBook({ set: comp.set, chapter, unlinked: false });
+        } catch {
+            comp.note = nt("This chapter could not be read.", "無法讀取此章。");
+        }
+        compRender();
+        compReaderInfo();
+        if (compMode() === "inline" || cfg.companionPics !== false) compScenesLoad();
+        if (y !== undefined) compScrollTo(y, "auto");
+        // The new chapter comes in from where the style says (for "slide", from the other side), then settles.
+        const sc = comp.scroller;
+        if (sc?.classList.contains("cc-fading")) {
+            sc.classList.add("cc-entering");
+            sc.classList.remove("cc-fading");
+            void sc.offsetWidth;
+            requestAnimationFrame(() => sc.classList.remove("cc-entering"));
+        }
+    }
+
+    function compBuildStrips(meta) {
+        const root = comp.scroller;
+        comp.observer = new IntersectionObserver(entries => {
+            for (const e of entries) if (e.isIntersecting) compLoadStrip(e.target);
+        }, { root, rootMargin: "1500px 0px" });
+        meta.files.forEach((file, i) => {
+            const strip = el("div");
+            strip.className = "cc-strip";
+            strip.dataset.file = file;
+            const [w, h] = meta.sizes[i] || [900, 1200];
+            strip.style.aspectRatio = w + " / " + h;
+            root.append(strip);
+            comp.observer.observe(strip);
+        });
+    }
+
+    async function compLoadStrip(strip) {
+        if (strip.dataset.state) return;
+        strip.dataset.state = "loading";
+        const chapter = comp.chapter, set = comp.set;
+        try {
+            const blob = await compGet("/__visual/img/" + encodeURIComponent(set) + "/" + encodeURIComponent(chapter) + "/" + strip.dataset.file, true);
+            if (chapter !== comp.chapter || !strip.isConnected) return;
+            const url = URL.createObjectURL(blob);
+            comp.urls.set(strip.dataset.file, url);
+            const img = new Image();
+            img.src = url; img.alt = ""; img.draggable = false;
+            strip.append(img);
+            strip.dataset.state = "done";
+        } catch { strip.dataset.state = ""; }
+    }
+
+    // ---------- Moving the picture ----------
+
+    function compScrollTo(y, behavior = "smooth") {
+        const sc = comp.scroller;
+        if (!sc) return;
+        const top = Math.max(0, Math.min(1, y)) * Math.max(0, sc.scrollHeight - sc.clientHeight);
+        if (Math.abs(sc.scrollTop - top) < 2) return;
+        sc.scrollTo({ top, behavior });
+    }
+    const compY = () => { const sc = comp.scroller; return sc ? sc.scrollTop / Math.max(1, sc.scrollHeight - sc.clientHeight) : 0; };
+
+    function compFollow(force) {
+        if (!comp.box || !comp.follow || compMode() !== "follow") return;
+        const pos = compPosition();
+        if (!pos) return;
+        const key = pos.url + "#" + pos.line + "@" + comp.chapter;
+        if (!force && key === comp.lastKey) return;
+        if (key !== comp.lastKey && !force) comp.note = "";
+        comp.lastKey = key;
+        const at = compResolve(pos);
+        // Nothing links this part of the novel yet: try the automatic link once for this comic chapter and novel chapter.
+        if (!at && comp.meta && !comp.busy && cfg.companionAutoLink !== false) {
+            const tried = comp.autoTried || (comp.autoTried = new Set());
+            const id = comp.set + "|" + comp.chapter + "|" + pos.url;
+            if (!tried.has(id)) { tried.add(id); compAuto(false); }
+        }
+        compRender();
+        if (!at || comp.manual && !force) return;
+        if (at.chapter !== comp.chapter) {
+            if (compChapters().some(c => c.key === at.chapter)) compOpenChapter(at.chapter, at.y);
+            return;
+        }
+        if (comp.meta) compScrollTo(at.y);
+    }
+
+    // ---------- Linking ----------
+
+    function compPin() {
+        const pos = compPosition();
+        if (!pos || !comp.meta) return compNote(nt("Nothing to link yet.", "尚無可連結的內容。"));
+        const links = compLinks().filter(l => !(l.url === pos.url && l.line === pos.line));
+        const sc = comp.scroller;
+        links.push({ url: pos.url, line: pos.line, quote: pos.quote, novel: compNovelTitle(pos.url), chapter: comp.chapter, y: Math.round(compY() * 1e4) / 1e4, a: Math.round((sc.scrollTop + COMP_FOCUS * sc.clientHeight) / Math.max(1, sc.scrollHeight) * 1e4) / 1e4 });
+        compSetLinks(links);
+        comp.manual = false;
+        comp.lastKey = "";
+        compNote(nt("Linked this passage to " + Math.round(compY() * 100) + "% of the chapter.", "已將此段連結到本章 " + Math.round(compY() * 100) + "% 處。"));
+    }
+
+    // Removes only a link you made yourself: the nearest one at or before where you are reading in this novel chapter.
+    // Automatic links are removed one by one in the Links list, or all at once with "Clear automatic links".
+    function compUnpin() {
+        const pos = compPosition();
+        if (!pos) return;
+        const mine = compLinks().filter(l => l.url === pos.url && !l.auto && l.chapter === comp.chapter);
+        const here = mine.filter(l => l.line <= pos.line).sort((a, b) => b.line - a.line)[0] || mine.sort((a, b) => a.line - b.line)[0];
+        if (!here) return compNote(nt("You have no links of your own in this novel chapter. Automatic ones are removed in the Links list.", "此章沒有你自己建立的連結。自動連結請在「連結」清單中移除。"));
+        compSetLinks(compLinks().filter(l => l !== here && !(l.url === here.url && l.line === here.line && !l.auto)));
+        comp.lastKey = "";
+        compNote(nt("Removed your link at \u201c" + (here.quote || "…") + "\u201d.", "已移除你的連結：\u201c" + (here.quote || "…") + "\u201d。"));
+    }
+
+    // The sentences that carry a link are marked in the novel text: solid for yours, dotted for the automatic ones.
+    // Linked sentences are underlined in the text (dotted: automatic, solid: yours), in both modes.
+    function compMarks() {
+        const set = compActiveSet();
+        const links = (compAll()[navBook]?.[set] || []).filter(l => !comicIsSkipped(set, l.chapter));
+        const sections = [...document.querySelectorAll(".cnr-chapter")];
+        const sig = GM_getValue(COMPANION_LINKS, "").length + ":" + set + ":" + sections.map(x => x.dataset.url + x.childElementCount).join(",") + ":" + comp.chapter;
+        if (sig === comp.marks) return;
+        comp.marks = sig;
+        document.querySelectorAll(".cc-m,.cc-a").forEach(e => e.classList.remove("cc-m", "cc-a"));
+        const lists = new Map(sections.map(x => [x.dataset.url, [...x.querySelectorAll(".cnr-sentence")]]));
+        for (const l of links) {
+            const e = lists.get(l.url)?.[l.line];
+            if (e) e.classList.add(l.auto ? "cc-a" : "cc-m");
+        }
+    }
+    function compUnmark() { comp.marks = ""; document.querySelectorAll(".cc-m,.cc-a").forEach(e => e.classList.remove("cc-m", "cc-a")); }
+
+    function compNote(text) {
+        comp.note = text;
+        if (comp.busy || comp.hunting || comp.scenesBusy) comp.workNote = text;
+        compRender();
+    }
+
+    // ---------- Linking by reading the pictures ----------
+    // The launcher reads the text off the strips (ocr_chapter.py). Here the lines of one speech bubble are put together, each
+    // bubble is looked for in the novel text that is loaded (the same fuzzy comparison the Bilibili sync uses, so a few wrong
+    // characters or the other script do not matter), and the best run of matches that keeps the story's order becomes the links.
+
+    const compPause = () => new Promise(r => setTimeout(r, 0));
+
+    // Lines that touch, or sit on one row side by side, belong to one bubble.
+    function compBubbles(ocr) {
+        const scale = s => 900 / Math.max(1, s.w), total = ocr.strips.reduce((n, s) => n + s.h * scale(s), 0) || 1;
+        const out = [];
+        let offset = 0;
+        for (const strip of ocr.strips) {
+            const lines = strip.lines.filter(l => l.score >= 0.5 && bsNorm(l.text).length >= 1);
+            const parent = lines.map((_, i) => i);
+            const find = i => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
+            for (let i = 0; i < lines.length; i++) {
+                for (let j = i + 1; j < lines.length; j++) {
+                    const a = lines[i], b = lines[j], h = Math.max(a.y1 - a.y0, b.y1 - b.y0, 12);
+                    const gapY = Math.max(a.y0, b.y0) - Math.min(a.y1, b.y1);
+                    const gapX = Math.max(a.x0, b.x0) - Math.min(a.x1, b.x1);
+                    if ((gapY <= 0.9 * h && gapX <= 0.5 * h) || (gapY <= 0.3 * h && gapX <= 1.6 * h)) parent[find(j)] = find(i);
+                }
+            }
+            const groups = new Map();
+            lines.forEach((l, i) => { const g = find(i); (groups.get(g) || groups.set(g, []).get(g)).push(l); });
+            for (const group of groups.values()) {
+                const h = Math.max(...group.map(l => l.y1 - l.y0), 12);
+                group.sort((a, b) => Math.round(a.y0 / (0.6 * h)) - Math.round(b.y0 / (0.6 * h)) || a.x0 - b.x0);
+                const y0 = Math.min(...group.map(l => l.y0)), y1 = Math.max(...group.map(l => l.y1));
+                out.push({ text: group.map(l => l.text).join(""), a: (offset + (y0 + y1) / 2 * scale(strip)) / total });
+            }
+            offset += strip.h * scale(strip);
+        }
+        return out.sort((x, y) => x.a - y.a);
+    }
+
+    // Where the story of a comic chapter ends: the thank-you page and the adverts for other comics that follow it.
+    const COMP_END_RE = /感谢各位读者|感謝各位讀者|下面这些精彩作品|下面這些精彩作品|精彩作品不容错过|精彩作品不容錯過|每周.{0,3}更新|每週.{0,3}更新|请关注阅文|請關注閱文/;
+    function compContentEnd(ocr) {
+        const b = compBubbles(ocr).find(x => x.a >= 0.5 && COMP_END_RE.test(x.text));
+        return b ? Math.max(0, b.a - 0.01) : 1;
+    }
+    function compOcrSeen(set, chapter, ocr) {
+        if (ocr?.strips) (comp.ends || (comp.ends = new Map())).set(set + "\n" + chapter, compContentEnd(ocr));
+        return ocr;
+    }
+
+    // Every bubble looked for in the novel text that is loaded: up to three candidate sentences each.
+    async function compCandidates(ocr) {
+        const need = ocr.engine === "tesseract" ? 0.8 : 0.7;
+        const bubbles = compBubbles(ocr).filter(b => bsNorm(b.text).length >= 4);
+        const sections = new Map();
+        const place = item => {
+            const section = item.element?.closest?.(".cnr-chapter");
+            if (!section) return null;
+            if (!sections.has(section)) sections.set(section, [...section.querySelectorAll(".cnr-sentence")]);
+            const line = sections.get(section).indexOf(item.element);
+            return line < 0 ? null : { url: section.dataset.url, line };
+        };
+        const nodes = [];
+        for (let b = 0; b < bubbles.length; b++) {
+            const q = bsMemoTokens(bubbles[b].text);
+            const hits = [];
+            for (let i = 0; i < st.queue.length; i++) {
+                if (bsReach(q, i) < 0.5) continue;
+                const own = bsItem(i);
+                if (!own.length) continue;
+                let score = bsScore(q, own);
+                const cross = bsScore(q, own.concat(bsItem(i + 1)));
+                if (cross > score + 0.08 && score >= 0.35) score = cross - 0.04;
+                if (score >= need) hits.push({ i, score });
+            }
+            hits.sort((x, y) => y.score - x.score);
+            for (const h of hits.slice(0, 3)) nodes.push({ b, i: h.i, a: bubbles[b].a, score: h.score, ql: q.length, w: h.score * (0.5 + 0.5 * Math.min(1, q.length / 10)) });
+            if (b % 15 === 14) await compPause();
+        }
+        return { nodes, bubbles: bubbles.length, place, need };
+    }
+
+    async function compMatchOcr(ocr) {
+        const { nodes, bubbles, place } = await compCandidates(ocr);
+        // The best chain: down the strips and forward through the novel at the same time.
+        const best = new Array(nodes.length), from = new Array(nodes.length).fill(-1);
+        let top = -1;
+        for (let j = 0; j < nodes.length; j++) {
+            best[j] = nodes[j].w;
+            for (let k = 0; k < j; k++) {
+                if (nodes[k].b !== nodes[j].b && nodes[k].i <= nodes[j].i && nodes[k].a <= nodes[j].a && best[k] + nodes[j].w > best[j]) { best[j] = best[k] + nodes[j].w; from[j] = k; }
+            }
+            if (top < 0 || best[j] > best[top]) top = j;
+            if (j % 200 === 199) await compPause();
+        }
+        const chain = [];
+        for (let j = top; j >= 0; j = from[j]) chain.push(nodes[j]);
+        chain.reverse();
+        const links = new Map();
+        for (const n of chain) {
+            const where = place(st.queue[n.i]);
+            if (!where) continue;
+            const key = where.url + "#" + where.line;
+            if (!links.has(key)) links.set(key, { url: where.url, line: where.line, quote: st.queue[n.i].text.trim().slice(0, 30), novel: compNovelTitle(where.url), chapter: comp.chapter, a: Math.round(n.a * 1e4) / 1e4, auto: 1 });
+        }
+        return { links: [...links.values()], bubbles };
+    }
+
+    // The name of a novel chapter: from the page when loaded, else remembered, else from the reader's contents list.
+    function compNovelTitle(url) {
+        for (const section of document.querySelectorAll(".cnr-chapter")) {
+            if (section.dataset.url === url) { const t = section.querySelector("h2")?.textContent?.trim(); if (t) return t.slice(0, 80); }
+        }
+        try { const t = (JSON.parse(GM_getValue("cnr-companion-titles-v1", "{}")) || {})[url]; if (t) return t; } catch { /* none */ }
+        return (typeof navCatalog !== "undefined" && navCatalog.get?.(url)) || "";
+    }
+
+    async function compPost(path) {
+        const r = await http(inboxBase() + path, { method: "POST", headers: inboxHeaders, data: "", timeout: 30000 }).promise;
+        return JSON.parse(r.responseText);
+    }
+
+    const COMP_ENGINE_NAME = { rapidocr: "RapidOCR", tesseract: "Tesseract", custom: "your own reader" };
+    const compEngineName = e => COMP_ENGINE_NAME[e] || e || "—";
+    const COMP_RANK = { tesseract: 1, rapidocr: 2, custom: 2 };
+
+    // The text of the chapter's pictures: the saved reading, or a new one when asked for or when a better reader is installed now.
+    async function compOcr(again, stale) {
+        const set0 = comp.set, chapter0 = comp.chapter;
+        const query = compPath(comp.set, comp.chapter);
+        const hint = nt("Reading the pictures needs one more program. In a terminal run:  python3 -m pip install rapidocr-onnxruntime  and then restart the launcher.", "讀取圖片文字需要多一個程式。請在終端機執行：python3 -m pip install rapidocr-onnxruntime，然後重新啟動啟動程式。");
+        let s = await compGet("/__visual/ocr-status?" + query);
+        comp.reader = s;
+        const better = (COMP_RANK[s.available] || 0) > (COMP_RANK[s.have] || 0);
+        if (s.ready && s.state !== "running" && !again && !better) return compOcrSeen(set0, chapter0, await compGet("/__visual/ocr?" + query));
+        compNote(nt("Reading the pictures with " + compEngineName(s.available) + "…", "正在以 " + compEngineName(s.available) + " 讀取圖片文字…"));
+        if (s.state !== "running") {
+            const job = await compPost("/__visual/ocr?" + query);
+            if (job.state === "error") throw Error(job.error === "noengine" ? hint : job.error);
+        }
+        for (;;) {
+            await new Promise(r => setTimeout(r, 1500));
+            if (stale()) return null;
+            s = await compGet("/__visual/ocr-status?" + query);
+            if (s.state === "running") { compNote(nt("Reading the pictures with " + compEngineName(s.available) + "… " + s.done + " of " + s.total, "正在以 " + compEngineName(s.available) + " 讀取圖片文字… " + s.done + " / " + s.total)); continue; }
+            if (s.state === "error") throw Error(s.error === "noengine" ? hint : s.error || nt("The pictures could not be read.", "無法讀取圖片文字。"));
+            break;
+        }
+        const ocr = compOcrSeen(set0, chapter0, await compGet("/__visual/ocr?" + query));
+        comp.reader = await compGet("/__visual/ocr-status?" + query);
+        compRefreshList().then(() => { comp.listAt = Date.now(); compRender(); });
+        return ocr;
+    }
+
+    // again: read the pictures anew even when they were read before (a better reader may be installed now).
+    async function compAuto(again) {
+        if (!comp.meta || comp.busy) return;
+        const chapter = comp.chapter, token = comp.loading;
+        const stale = () => token !== comp.loading || !comp.box;
+        comp.busy = true;
+        try {
+            const ocr = await compOcr(again, stale);
+            if (!ocr || stale()) return;
+            compNote(nt("Matching the text with the novel…", "正在與小說比對…"));
+            await compPause();
+            const found = await compMatchOcr(ocr);
+            if (stale()) return;
+            if (!found.links.length) return compNote(nt("Nothing matched (read with " + compEngineName(ocr.engine) + "). Scroll the novel to the part this chapter shows, so it is loaded, and try again.", "沒有找到對應內容（以 " + compEngineName(ocr.engine) + " 讀取）。請先把小說捲動到本章對應的部分，讓它載入，再試一次。"));
+            // Yours always win: an automatic link on the same sentence, or one that contradicts the order of yours, is dropped.
+            const global = compGlobal();
+            const mine = compOrdered(compLinks().filter(l => !l.auto && l.chapter === chapter), global);
+            const fits = l => {
+                const g = global.has(l.url) ? global.get(l.url) + l.line : null;
+                if (g === null) return false;
+                return mine.every(m => m.g === g ? false : m.g < g ? compLinkY(m.l) <= compLinkY(l) : compLinkY(m.l) >= compLinkY(l));
+            };
+            const usable = found.links.filter(fits);
+            const keep = compLinks().filter(l => !(l.auto && l.chapter === chapter));
+            compSetLinks(keep.concat(usable));
+            comp.manual = false;
+            comp.lastKey = "";
+            const left = found.links.length - usable.length;
+            compNote(nt("Linked " + usable.length + " passages from " + found.bubbles + " pieces of text, read with " + compEngineName(ocr.engine) + (left ? "; " + left + " skipped because they disagree with your own links." : "."),
+                "已連結 " + usable.length + " 段，來自 " + found.bubbles + " 處文字，以 " + compEngineName(ocr.engine) + " 讀取" + (left ? "；" + left + " 段與你自己的連結不合而略過。" : "。")));
+        } catch (e) {
+            compNote(String(e.message || e));
+        } finally { comp.busy = false; compRender(); }
+    }
+
+    // ---------- The novel text ahead ----------
+    // The comic can only be matched with novel text that is loaded, and novel text is cheap: while the panel is open the next
+    // novel chapters are loaded ahead (the way the reader loads them as you scroll), so the match can see what comes next.
+    async function compLoadAhead() {
+        const want = Number.isFinite(cfg.companionLoadAhead) ? cfg.companionLoadAhead : 2;
+        if (!want || comp.loadingAhead || !comp.box || !st.active || st.loading || !st.next) return false;
+        const target = markTarget();
+        const sections = [...document.querySelectorAll("#cnr-content .cnr-chapter")];
+        const at = sections.indexOf(target?.closest?.(".cnr-chapter"));
+        if (at < 0 || sections.length - 1 - at >= want) return false;
+        comp.loadingAhead = true;
+        try { return await loadChapter(st.next); } catch { return false; } finally { comp.loadingAhead = false; }
+    }
+
+    // ---------- In the text: the comic chapter of the place you read ----------
+    // When the comic chapter shown has nothing near your reading place but another one has a link or picture there (just
+    // before it, or in this novel chapter), that one is shown instead. Beside the text, following does the same.
+    function compSyncToReading() {
+        if (!comp.meta || comp.busy || comp.hunting || Date.now() - (comp.picked || 0) < 120000) return;
+        const pos = compPosition();
+        if (!pos) return;
+        const gap = (() => { const last = compLastAnchor(comp.set, comp.chapter); return last ? pos.g - last.g : null; })();
+        const global = compGlobal();
+        let best = null, after = null;
+        for (const x of [...compLinks(), ...compPlaced(comp.set)]) {
+            if (comicIsSkipped(comp.set, x.chapter)) continue;
+            const g = global.get(x.url);
+            if (g === undefined) continue;
+            const v = g + x.line;
+            if (v <= pos.g) { if (!best || v > best.v) best = { v, chapter: x.chapter }; }
+            else if (x.url === pos.url && (!after || v < after.v)) after = { v, chapter: x.chapter };
+        }
+        const want = (best && pos.g - best.v <= 80 ? best : null) || after;
+        if (!want || want.chapter === comp.chapter) return;
+        // The chapter shown is still in use around here: leave it.
+        if (gap !== null && gap >= -40 && gap <= 40) return;
+        if (!compChapters().some(c => c.key === want.chapter)) return;
+        comp.huntNote = nt("Showing \u201c" + (compChapters().find(c => c.key === want.chapter)?.title || want.chapter) + "\u201d: it is the comic chapter where you are reading.", "顯示「" + (compChapters().find(c => c.key === want.chapter)?.title || want.chapter) + "」：這是你閱讀處對應的漫畫章節。");
+        compOpenChapter(want.chapter).then(() => comp.box && compRender());
+    }
+
+    // ---------- Moving on to the next comic chapter ----------
+    // Comic chapters follow one another. Once you are well past the last place the comic chapter in use reaches (its last link
+    // or picture), and especially when that place is at the end of its story, the next comic chapter is opened by itself, then
+    // linked (beside the text) or its pictures suggested (in the text). Of the next three chapters, one whose text clearly
+    // matches the novel ahead wins (the comic may skip a chapter's worth of story); otherwise simply the next one.
+    function compLastAnchor(set, chapter, global = compGlobal()) {
+        let last = null;
+        const see = (x, a) => {
+            if (x.chapter !== chapter) return;
+            const g = global.get(x.url);
+            if (g === undefined) return;
+            if (!last || g + x.line > last.g) last = { g: g + x.line, a };
+        };
+        (compAll()[navBook]?.[set] || []).forEach(l => see(l, l.a ?? l.y ?? 0));
+        (compPicsAll()[navBook]?.[set] || []).forEach(p => see(p, p.y1 ?? 0));
+        return last;
+    }
+    // Is a novel chapter that is not loaded before the one being read (by the order of the book's contents)?
+    function compUrlBefore(url, than) {
+        try { const order = [...navCatalog.keys()]; const a = order.indexOf(url), b = order.indexOf(than); return a >= 0 && b >= 0 && a < b; } catch { return false; }
+    }
+    function compUsedUp(set, chapter, pos) {
+        const last = compLastAnchor(set, chapter);
+        if (last) {
+            const end = comp.ends?.get(set + "\n" + chapter) ?? 1;
+            const past = pos.g - last.g;
+            return { done: (past > 25 && last.a >= end - 0.2) || past > 60, past, last };
+        }
+        // Nothing of it in the loaded text: used up if its places are all in novel chapters before this one.
+        const urls = new Set([...(compAll()[navBook]?.[set] || []), ...(compPicsAll()[navBook]?.[set] || [])].filter(x => x.chapter === chapter).map(x => x.url));
+        return { done: urls.size > 0 && [...urls].every(u => compUrlBefore(u, pos.url)), past: null, last: null };
+    }
+
+    async function compMoveOn() {
+        if (comp.hunting || !comp.box || !comp.meta || comp.busy || cfg.companionAutoLink === false) return;
+        if (Date.now() - (comp.picked || 0) < 120000) return;  // you chose a chapter yourself a moment ago
+        const pos = compPosition();
+        if (!pos) return;
+        const set = comp.set, list = compChapters();
+        const at = list.findIndex(c => c.key === comp.chapter);
+        if (at < 0) return;
+        const tried = comp.huntTried || (comp.huntTried = new Map());
+        const id = set + "|" + comp.chapter + "|" + pos.url;
+        if (Date.now() < (tried.get(id) || 0)) return;
+        const used = compUsedUp(set, comp.chapter, pos);
+        if (!used.done) return;
+        const from = list[at];
+        const cands = list.slice(at + 1, at + 4);
+        if (!cands.length) {
+            tried.set(id, Date.now() + 60000);
+            comp.huntNote = nt("\u201c" + from.title + "\u201d is used up, and the launcher has no comic chapter after it. Send the next ones with Comic Sync.", "「" + from.title + "」已到盡頭，啟動程式中沒有之後的漫畫章節。請用 Comic Sync 傳送。");
+            return compRender();
+        }
+        comp.hunting = true;
+        comp.workNote = nt("\u201c" + from.title + "\u201d is used up here. Looking which comic chapter comes next…", "「" + from.title + "」已到此為止，正在判斷下一個漫畫章節…");
+        compRender();
+        const token = comp.loading;
+        try {
+            const global = compGlobal();
+            const after = used.last ? used.last.g : -1;
+            let best = null;
+            for (const c of cands) {
+                if (!c.ocr) continue;
+                const ocr = compOcrSeen(set, c.key, await compGet("/__visual/ocr?" + compPath(set, c.key)));
+                if (token !== comp.loading) return;
+                const { nodes, need, place } = await compCandidates(ocr);
+                const hits = new Set();
+                for (const n of nodes) {
+                    if (n.score < need || n.ql < 6) continue;
+                    const w = place(st.queue[n.i]);
+                    if (w && global.get(w.url) + w.line > after) hits.add(n.b);
+                }
+                if (!best || hits.size > best.count) best = { c, count: hits.size };
+                await compPause();
+            }
+            const pick = best && best.count >= 2 ? best.c : cands[0];
+            tried.set(id, Date.now() + 3600000);
+            comp.huntNote = nt("\u201c" + from.title + "\u201d ended; moved on to \u201c" + pick.title + "\u201d" + (best && pick === best.c && best.count ? " (" + best.count + (best.count === 1 ? " piece" : " pieces") + " of its text match the novel ahead)." : "."),
+                "「" + from.title + "」已結束，已換到「" + pick.title + "」" + (best && pick === best.c && best.count ? "（" + best.count + " 處文字與後文相符）。" : "。"));
+            (comp.autoTried || (comp.autoTried = new Set())).add(set + "|" + pick.key + "|" + pos.url);
+            actLog("comic", comp.huntNote, "info", "comic.moveon", { from: from.key, to: pick.key, past: used.past, matches: best?.count ?? 0 });
+            await compOpenChapter(pick.key, 0);
+            comp.manual = false;
+            comp.lastKey = "";
+        } catch { tried.set(id, Date.now() + 20000); return; }
+        finally { comp.hunting = false; comp.workNote = ""; comp.box && compRender(); }
+        if (compMode() === "inline") compSuggest(false); else compAuto(false);
+    }
+
+    // ---------- Reading ahead ----------
+    // While you read, the launcher reads the text of the comic chapters that come next, so they are ready when you get there.
+    async function compPrefetchTick() {
+        if (cfg.companionPrefetch === false || comp.preBusy || comp.preOff || Date.now() - (comp.preAt || 0) < 12000) return;
+        const set = compActiveSet();
+        if (!set) return;
+        comp.preBusy = true; comp.preAt = Date.now();
+        try {
+            if (!comp.sets.length || Date.now() - (comp.listAt || 0) > 60000) { await compRefreshList(); comp.listAt = Date.now(); }
+            const chapters = (comp.sets.find(x => x.set === set)?.chapters || []).filter(c => !comicIsSkipped(set, c.key)).sort((a, b) => (a.index ?? 1e9) - (b.index ?? 1e9) || String(a.key).localeCompare(String(b.key), undefined, { numeric: true }));
+            if (!chapters.length) return;
+            const keyOf = c => c.key;
+            if (comp.pre) {
+                const s = await compGet("/__visual/ocr-status?" + compPath(set, comp.pre.key));
+                if (s.state === "running") { comp.preNote = nt("Reading ahead: " + comp.pre.title + " " + s.done + " of " + s.total, "預先讀取：" + comp.pre.title + " " + s.done + " / " + s.total); comp.box && compRender(); return; }
+                actLog("comic", (s.state === "error" ? nt("Could not read the pictures of ", "無法讀取圖片文字：") : nt("Read the pictures of ", "已讀取圖片文字：")) + comp.pre.title, s.state === "error" ? "error" : "info", s.state === "error" ? "ocr.failed" : "ocr.done", { chapter: comp.pre.key, engine: s.engine, strips: s.total, error: s.error || undefined });
+                comp.pre = null; comp.preNote = "";
+                await compRefreshList(); comp.listAt = Date.now();
+                if (downloads.tab === "comic") downloadsRefresh();
+                comp.box && compRender();
+                return;
+            }
+            if (comp.busy) return;
+            // From the comic chapter that is in use now: that one first, then the next two.
+            const pos = compPosition();
+            const at = pos ? compResolve(pos) : null;
+            const here = at?.chapter || comp.chapter || compBookState().chapter;
+            const start = Math.max(0, chapters.findIndex(c => keyOf(c) === here));
+            // The matches say whether this strip set is still the right one: read and tried, but nothing in the novel matched it.
+            const baseChapter = chapters[start];
+            const tried = [...(comp.autoTried || [])].some(id => id.startsWith(set + "|" + here + "|"));
+            if (baseChapter?.ocr && tried && !compLinks().some(l => l.chapter === here)) {
+                comp.preNote = nt("Reading ahead is paused: nothing in the novel matched \"" + (baseChapter.title || here) + "\" yet.", "已暫停預先讀取：小說中沒有任何內容與「" + (baseChapter.title || here) + "」相符。");
+                return;
+            }
+            comp.preNote = "";
+            const next = chapters.slice(start, start + 3).find(c => !c.ocr && !(comp.preSkip || (comp.preSkip = new Set())).has(set + "|" + keyOf(c)));
+            if (!next) return;
+            const job = await compPost("/__visual/ocr?" + compPath(set, keyOf(next)));
+            if (job.state === "error") { comp.preOff = true; return; }
+            comp.pre = { key: keyOf(next), title: next.title || keyOf(next) };
+            comp.preSkip.add(set + "|" + keyOf(next));
+        } catch { /* no launcher right now */ }
+        finally { comp.preBusy = false; }
+    }
+
+    // Asks which reader is installed and which one read this chapter, without starting anything.
+    async function compReaderInfo() {
+        const token = comp.loading;
+        try {
+            const s = await compGet("/__visual/ocr-status?" + compPath(comp.set, comp.chapter));
+            if (token === comp.loading) { comp.reader = s; compRender(); }
+        } catch { /* the launcher is old: no information */ }
+    }
+
+    function compClearAuto() {
+        const before = compLinks().length;
+        compSetLinks(compLinks().filter(l => !(l.auto && l.chapter === comp.chapter)));
+        comp.lastKey = "";
+        compNote(nt("Removed " + (before - compLinks().length) + " automatic links.", "已移除 " + (before - compLinks().length) + " 個自動連結。"));
+    }
+
+    // ---------- The panel ----------
+
+    const compCount = list => { const auto = list.filter(l => l.auto).length; return { total: list.length, auto, mine: list.length - auto }; };
+    const compCountText = c => c.total + (c.total === 1 ? " link" : " links") + " (" + c.auto + " automatic, " + c.mine + " yours)";
+
+    // Every link of this comic, by comic chapter and then by novel chapter, so it is clear which chapter the pictures belong to.
+    function compLinksView(list) {
+        const all = compLinks(), chapters = compChapters(), global = compGlobal();
+        const reading = compPosition()?.url;
+        const key = JSON.stringify([all.map(l => [l.chapter, l.url, l.line, l.auto ? 1 : 0, l.a, l.y, l.quote, l.novel]), [...comp.openGroups], comp.chapter, [...global.keys()], reading, chapters.map(c => c.key)]);
+        if (list.dataset.key === key) return;
+        list.dataset.key = key;
+        const rows = [];
+        const total = compCount(all);
+        const novels = new Set(all.map(l => l.url));
+        rows.push(Object.assign(el("div", all.length ? nt("This whole comic: " + compCountText(total) + " in " + chapters.filter(c => all.some(l => l.chapter === c.key)).length + " comic chapters and " + novels.size + " novel chapters.", "整部漫畫：" + total.total + " 個連結（自動 " + total.auto + "，你的 " + total.mine + "），分布在 " + chapters.filter(c => all.some(l => l.chapter === c.key)).length + " 個漫畫章節、" + novels.size + " 個小說章節。") : nt("No links yet.", "尚無連結。")), { className: "cc-sum" }));
+        const order = new Map(chapters.map((c, i) => [c.key, i]));
+        const groups = [...new Set(all.map(l => l.chapter))].sort((x, y) => (order.get(x) ?? 1e9) - (order.get(y) ?? 1e9));
+        for (const chapterKey of groups) {
+            const mine = all.filter(l => l.chapter === chapterKey);
+            const open = comp.openGroups.has(chapterKey);
+            const head = el("button");
+            head.type = "button";
+            head.className = "cc-gh" + (chapterKey === comp.chapter ? " is-here" : "");
+            head.setAttribute("aria-expanded", String(open));
+            head.append(el("span", open ? "▾" : "▸"), Object.assign(el("span", chapters.find(c => c.key === chapterKey)?.title || chapterKey), { className: "cc-gt" }), Object.assign(el("span", compCountText(compCount(mine))), { className: "cc-gc" }));
+            head.addEventListener("click", () => { if (comp.openGroups.has(chapterKey)) comp.openGroups.delete(chapterKey); else comp.openGroups.add(chapterKey); compRender(); });
+            rows.push(head);
+            if (!open) continue;
+            const byNovel = new Map();
+            for (const l of mine) (byNovel.get(l.url) || byNovel.set(l.url, []).get(l.url)).push(l);
+            const urls = [...byNovel.keys()].sort((x, y) => (global.has(x) ? global.get(x) : 1e12) - (global.has(y) ? global.get(y) : 1e12));
+            for (const url of urls) {
+                const ls = byNovel.get(url).sort((x, y) => x.line - y.line);
+                const title = compNovelTitle(url) || ls.find(l => l.novel)?.novel || decodeURIComponent(url.split("/").filter(Boolean).slice(-2).join("/") || url);
+                const sub = el("div");
+                sub.className = "cc-nh" + (url === reading ? " is-reading" : "");
+                sub.append(Object.assign(el("span", (url === reading ? "● " : "") + nt("Novel: ", "小說：") + title), { className: "cc-gt" }), Object.assign(el("span", compCountText(compCount(ls)) + (global.has(url) ? "" : nt(" · not loaded", " · 未載入"))), { className: "cc-gc" }));
+                rows.push(sub);
+                for (const l of ls) {
+                    const row = el("div"), tag = el("span", l.auto ? nt("auto", "自動") : nt("yours", "你的")), q = el("span", l.quote || "…"), del = el("button", "×");
+                    row.className = "cc-link " + (l.auto ? "is-auto" : "is-mine");
+                    tag.className = "cc-tag"; q.className = "cc-q"; del.title = nt("Remove this link", "移除此連結");
+                    q.title = nt("Show this place in the comic", "顯示漫畫中的此處");
+                    q.addEventListener("click", async () => {
+                        comp.manual = true;
+                        if (chapterKey !== comp.chapter) await compOpenChapter(chapterKey, compLinkY(l)); else compScrollTo(compLinkY(l), "auto");
+                        compRender();
+                    });
+                    del.addEventListener("click", () => { compSetLinks(compLinks().filter(x => x !== l && !(x.url === l.url && x.line === l.line && x.chapter === l.chapter && !!x.auto === !!l.auto))); comp.lastKey = ""; compRender(); });
+                    row.append(tag, q, el("span", Math.round((l.a ?? l.y) * 100) + "%"), del);
+                    rows.push(row);
+                }
+            }
+        }
+        list.replaceChildren(...rows);
+    }
+
+    function compRender() {
+        const box = comp.box;
+        if (!box) return;
+        const select = (id, rows, value) => {
+            const sel = box.querySelector(id);
+            const key = JSON.stringify(rows);
+            if (sel.dataset.key !== key) { sel.dataset.key = key; sel.replaceChildren(...rows.map(([v, t]) => Object.assign(el("option", t), { value: v }))); }
+            sel.value = value;
+        };
+        const follow = compMode() === "follow";
+        box.dataset.mode = compMode();
+        for (const b of box.querySelectorAll(".cc-modes button")) b.setAttribute("aria-pressed", String(b.dataset.value === compMode()));
+        box.querySelector("#cc-top").hidden = comp.hideTop;
+        const fold = box.querySelector("#cc-fold");
+        fold.textContent = comp.hideTop ? nt("Show the controls", "顯示控制項") : nt("Hide the controls", "隱藏控制項");
+        fold.title = comp.hideTop ? nt("Show the chapter strip and the list of links", "顯示章節列與連結清單") : nt("Hide the chapter strip and the list of links", "隱藏章節列與連結清單");
+        fold.setAttribute("aria-label", fold.title);
+        fold.setAttribute("aria-expanded", String(!comp.hideTop));
+        box.querySelector("#cc-searchbar").hidden = !comp.searchOpen || !comp.set;
+        box.querySelector("#cc-search-btn").hidden = !comp.set;
+        box.querySelector("#cc-search-btn").classList.toggle("cx-on", !!comp.searchOpen);
+        box.querySelector("#cc-search-btn").setAttribute("aria-pressed", String(!!comp.searchOpen));
+        select("#cc-set", comp.sets.length ? [["", comp.set ? nt("Unlink comic from this book", "解除本書的漫畫連結") : nt("No comic for this book", "本書沒有漫畫")]].concat(comp.sets.map(x => [x.set, x.set + (comp.sets.some(y => y !== x && bookTitleKey(y.set) === bookTitleKey(x.set)) ? " · " + (x.chapters?.length || 0) + nt(" chapters", " 章") : "")])) : [["", nt("No comics yet", "尚無漫畫")]], comp.set);
+        select("#cc-chapter", compChapters().length ? compChapters().map(c => [c.key, c.title]) : [["", "—"]], comp.chapter);
+        const pos = compPosition();
+        const index = compChapters().findIndex(c => c.key === comp.chapter);
+        box.querySelector("#cc-prev").disabled = index <= 0;
+        box.querySelector("#cc-next").disabled = index < 0 || index >= compChapters().length - 1;
+        box.querySelector("#cc-pin").disabled = !comp.meta;
+        box.querySelector("#cc-auto").disabled = !comp.meta || !!comp.busy;
+        box.querySelector("#cc-find").disabled = !comp.meta || !!comp.busy;
+        box.querySelector("#cc-follow").setAttribute("aria-pressed", String(comp.follow));
+        box.querySelector("#cc-follow .cc-bl").textContent = comp.follow ? nt("Following", "跟隨中") : nt("Follow", "跟隨");
+        box.querySelector("#cc-free").setAttribute("aria-pressed", String(!!comp.onlyFree));
+        const hidden = follow ? !(comp.follow && comp.manual) : !comp.listManual;
+        box.querySelector("#cc-back").hidden = hidden || !comp.set || !comp.meta || !!comp.searching || !!comp.overview;
+        box.dataset.nocomic = comp.set ? "" : "1";
+        box.dataset.focus = comp.focus ? "1" : "";
+        box.querySelector("#cc-focuspill #cc-follow2")?.setAttribute("aria-pressed", String(comp.follow));
+        { const f2 = box.querySelector("#cc-follow2"); if (f2) f2.dataset.away = String(!box.querySelector("#cc-back").hidden); }
+        box.querySelector("#cc-overview-btn").setAttribute("aria-selected", String(!!comp.overview));
+        box.querySelector("#cc-overview-btn").dataset.active = String(!!comp.overview);
+        box.querySelector("#cc-pics-tab").setAttribute("aria-selected", String(!comp.overview));
+        box.querySelector("#cc-pics-tab").dataset.active = String(!comp.overview);
+        box.querySelector("#cc-top").hidden = comp.hideTop || !!comp.overview || !comp.set;
+        box.querySelector("#cc-foot").hidden = comp.hideTop || !comp.set || !!comp.overview;
+        box.dataset.fold = comp.hideTop ? "1" : "";
+        box.querySelector("#cc-dock").hidden = !!comp.overview || !!comp.searching;
+        box.querySelector("#cc-bar").hidden = !comp.meta;
+        box.querySelector("#cc-status").hidden = !!comp.overview;
+        const left = compChapters().filter(c => !compMatched(comp.set, c.key)).length;
+        const matchBtn = box.querySelector("#cc-matchall");
+        matchBtn.textContent = compAllState.running ? nt("Stop matching", "停止比對") : left && left < compChapters().length ? nt("Match the rest (" + left + " left)", "比對其餘章節（剩 " + left + " 章）") : nt("Match every comic chapter", "比對所有漫畫章節");
+        box.querySelector("#cc-matchagain").hidden = compAllState.running;
+        comp.scroller.hidden = !follow || !!comp.searching || !!comp.overview;
+        const empty = box.querySelector("#cc-empty");
+        empty.hidden = !!comp.meta || !!comp.searching || !!comp.overview;
+        const hasChapters = compChaptersAll().length > 0;
+        empty.querySelector("h3").textContent = comp.error ? nt("Comic library unavailable", "無法連線漫畫庫") : hasChapters ? nt("Choose a chapter", "選擇章節") : comp.sets.length ? nt("Choose a comic for this book", "為本書選擇漫畫") : nt("No comic yet", "尚無漫畫");
+        empty.querySelector("p").textContent = comp.error || (comp.sets.length ? nt("Choose a comic from your library, or send a new chapter with Manhua Strip Sender.", "從漫畫庫選擇漫畫，或用 Manhua Strip Sender 傳送新章節。") : nt("Send a comic chapter with Manhua Strip Sender, then refresh your library.", "用 Manhua Strip Sender 傳送漫畫章節後，重新整理漫畫庫。"));
+        empty.querySelector(".cc-choose").hidden = !comp.sets.length || !hasChapters;
+        compEmptyCards(empty);
+        for (const section of comp.chapterCards) section.hidden = !hasChapters && !comp.meta && !compAllState.running;
+        const all = compLinks(), mine = all.filter(l => l.chapter === comp.chapter), here = pos ? mine.filter(l => l.url === pos.url).length : 0;
+        const elsewhere = pos ? all.filter(l => l.url === pos.url && l.chapter !== comp.chapter).length : 0;
+        const r = comp.reader;
+        const c = compCount(mine);
+        compPaintLines(box.querySelector("#cc-info"), !comp.meta || !r ? [] : [{ chips: [
+            !r.available ? { text: nt("No picture reader installed (see the setup note)", "未安裝圖片文字讀取器（見安裝說明）"), kind: "warn" }
+                : !("have" in r) ? { text: nt("Reader: " + compEngineName(r.available) + " (update reader_launcher.py)", "讀取器：" + compEngineName(r.available) + "（請更新 reader_launcher.py）"), kind: "warn" }
+                : r.have ? { text: nt("Text read with " + compEngineName(r.have), "文字已由 " + compEngineName(r.have) + " 讀取"), kind: "ok", title: nt("Reader installed: ", "已安裝：") + compEngineName(r.available) }
+                : { text: nt("Text not read yet · " + compEngineName(r.available) + " installed", "文字尚未讀取 · 已安裝 " + compEngineName(r.available)), kind: "warn" },
+            { text: nt(c.auto + " automatic links", "自動連結 " + c.auto), kind: c.auto ? "accent" : "" },
+            { text: nt(c.mine + " yours", "你的 " + c.mine), kind: c.mine ? "ok" : "dim" },
+            comp.preNote ? { text: comp.preNote, kind: "accent" } : null].filter(Boolean) }]);
+        box.querySelector("#cc-reread").hidden = !(r && r.ready);
+        box.querySelector("#cc-reread").disabled = !!comp.busy;
+        const list = box.querySelector("#cc-links");
+        list.hidden = !comp.listOpen || !follow;
+        box.querySelector("#cc-showlinks").setAttribute("aria-pressed", String(!!comp.listOpen));
+        if (comp.listOpen && follow) compLinksView(list);
+        const reading = pos ? (compNovelTitle(pos.url) || nt("this novel chapter", "此小說章節")) : "";
+        // What is being worked on in the background, so a pause never looks like nothing is happening.
+        const working = comp.hunting || comp.busy || comp.scenesBusy;
+        if (!working) comp.workNote = "";
+        const work = compAllState.running ? (comp.allNote || nt("Matching…", "比對中…")) : working ? (comp.workNote || comp.note || nt("Working…", "處理中…")) : comp.pre ? (comp.preNote || nt("Reading the next comic chapter ahead…", "正在預先讀取下一個漫畫章節…")) : "";
+        const act = box.querySelector("#cc-activity");
+        act.hidden = !work;
+        if (work) act.textContent = work;
+        const lines = [];
+        // At most two short lines here; the whole story is on the Info page.
+        const noteLines = comp.note ? String(comp.note).split("\n") : [];
+        if (noteLines.length) lines.push({ text: noteLines[0] + (noteLines.length > 1 ? nt("  (more on Info)", "（詳見「資訊」）") : ""), kind: "note" });
+        else if (comp.meta && follow && pos) lines.push({ text: nt("Reading \u201c" + reading + "\u201d: " + here + " link" + (here === 1 ? "" : "s") + " to this comic chapter, " + elsewhere + " to other comic chapters.", "正在閱讀「" + reading + "」：連結到本漫畫章節 " + here + " 個，連結到其他漫畫章節 " + elsewhere + " 個。"), kind: here ? "ok" : elsewhere ? "info" : "muted" });
+        else if (comp.meta && !follow) lines.push(...compPicsStatusLines().filter(l => !l.chips && l.kind !== "muted").slice(0, 1));
+        if (comp.huntNote && !(comp.note || "").includes(comp.huntNote)) lines.push({ text: comp.huntNote, kind: "event" });
+        compPaintLines(box.querySelector("#cc-status"), lines, () => { comp.note = ""; comp.huntNote = ""; compRender(); });
+        // The Info page's "Now" card: everything, in full.
+        if (comp.overview && comp.overviewNow) {
+            const full = [];
+            for (const t of noteLines) full.push({ text: t, kind: "note" });
+            if (comp.huntNote) full.push({ text: comp.huntNote, kind: "event" });
+            if (comp.meta && follow && pos) full.push({ text: nt("Reading \u201c" + reading + "\u201d: " + here + " link" + (here === 1 ? "" : "s") + " to this comic chapter, " + elsewhere + " to other comic chapters.", "正在閱讀「" + reading + "」：連結到本漫畫章節 " + here + " 個，連結到其他漫畫章節 " + elsewhere + " 個。"), kind: "info" });
+            if (comp.meta && !follow) full.push(...compPicsStatusLines());
+            compPaintLines(comp.overviewNow, full);
+        }
+        box.querySelector("#cc-pickbar").hidden = !comp.pick;
+        compPicsRender(false);
+        compScenesRender();
+        compResultsRender();
+        if (!comp.meta) { comp.scroller.hidden = true; comp.scenesBox.hidden = true; }
+        compOverviewRender();
+        syncSettingsControls();
+    }
+
+    // The empty state: the comics of the library as cards, the one named like the book first.
+    function compEmptyCards(empty) {
+        const list = empty.querySelector("#cc-empty-list"), find = empty.querySelector("#cc-empty-q");
+        const show = comp.sets.length > 0 && !comp.set;
+        list.hidden = !show; find.hidden = !show || comp.sets.length < 3;
+        const q = (comp.emptyQ || "").trim().toLowerCase();
+        let best = "";
+        try { best = compSetByTitle(); } catch { /* fine */ }
+        const key = JSON.stringify([show, q, best, comp.sets.map(x => [x.set, x.chapters?.length || 0])]);
+        if (list.dataset.key === key) return;
+        list.dataset.key = key;
+        const sets = comp.sets.filter(x => !q || x.set.toLowerCase().includes(q)).sort((a, b) => (b.set === best) - (a.set === best));
+        list.replaceChildren(...sets.map(x => {
+            const card = el("div");
+            card.className = "cc-empty-card" + (x.set === best ? " is-best" : "");
+            const info = el("div");
+            if (x.set === best) info.append(Object.assign(el("span", nt("Best match", "最相符")), { className: "cc-empty-tag" }));
+            info.append(Object.assign(el("strong", x.set), {}), Object.assign(el("span", nt((x.chapters?.length || 0) + " chapters", (x.chapters?.length || 0) + " 章")), { className: "cc-empty-meta" }));
+            const use = textButton(el("div"), nt("Use", "使用"), () => comp.useSet?.(x.set), x.set === best ? "primary" : "chip");
+            use.title = nt("Use " + x.set + " for this book", "本書使用 " + x.set);
+            card.append(info, use);
+            return card;
+        }));
+    }
+
+    // Status as short lines and chips with a colour for their meaning, not small grey text.
+    function compPaintLines(target, lines, dismiss) {
+        const sig = JSON.stringify(lines);
+        if (target.dataset.sig === sig) return;
+        target.dataset.sig = sig;
+        target.replaceChildren(...lines.filter(l => l && (l.text || l.chips?.length)).map((l, i) => {
+            if (dismiss && i === 0 && (l.kind === "note" || l.kind === "event")) {
+                const line = el("div");
+                line.className = "cc-line is-" + l.kind + " has-x";
+                const x = el("button", "×");
+                x.type = "button"; x.className = "cc-x"; x.title = nt("Dismiss", "關閉");
+                x.addEventListener("click", dismiss);
+                line.append(el("span", l.text), x);
+                return line;
+            }
+            if (l.chips) {
+                const row = el("div");
+                row.className = "cc-chips";
+                for (const c of l.chips) { const chip = el("span", c.text); chip.className = "cc-chip" + (c.kind ? " is-" + c.kind : ""); if (c.title) chip.title = c.title; row.append(chip); }
+                return row;
+            }
+            const line = el("div", l.text);
+            line.className = "cc-line is-" + (l.kind || "info");
+            return line;
+        }));
+    }
+
+    function compMount() {
+        if (comp.box || !st.root) return;
+        const box = el("div");
+        box.id = "cnr-companion";
+        box.className = "cx-ui";
+        box.setAttribute("role", "complementary");
+        box.setAttribute("aria-label", nt("Comic pictures", "漫畫配圖"));
+        const group = (cls, ...nodes) => { const d = el("div"); d.className = "cc-group " + cls; d.append(...nodes); return d; };
+        const row = (...nodes) => { const r = el("div"); r.className = "cc-row"; r.append(...nodes); return r; };
+        const withId = (node, id, title) => { node.id = id; if (title) { node.title = title; node.setAttribute("aria-label", title); } return node; };
+        const text = (label, id, title, run, variant) => withId(textButton(el("div"), label, run, variant), id, title);
+        const picker = (id, change) => { const sel = el("select"); sel.id = id; sel.className = "cx-select"; sel.addEventListener("change", () => change(sel.value)); return sel; };
+        const tool = (icon, id, title, run) => withId(iconButton(el("div"), icon, title, run, "mini"), id, title);
+        // Header: title and the tools, as in the reader's other panels.
+        const head = el("div");
+        head.className = "cx-drawer-header cc-header";
+        const tools = el("div");
+        tools.className = "cc-tools";
+        withId(iconButton(tools, "close", nt("Close", "關閉"), () => compClose(), "drawer-close"), "cc-close", nt("Close", "關閉"));
+        const btnSearch = tool("search", "cc-search-btn", nt("Search the text in the pictures", "搜尋圖片中的文字"), () => { comp.overview = false; comp.searchOpen = !comp.searchOpen; if (!comp.searchOpen) { comp.searching = false; comp.query = ""; box.querySelector("#cc-q").value = ""; } compRender(); if (comp.searchOpen) box.querySelector("#cc-q").focus(); });
+        const btnFocus = text(nt("Only the picture", "只顯示圖片"), "cc-focus", nt("Hide everything but the picture; a small pill brings the controls back", "隱藏其他控制項，只留圖片；小膠囊可還原"), () => { comp.focus = !comp.focus; compRender(); });
+        const btnFold = text(nt("Hide the controls", "隱藏控制項"), "cc-fold", "", () => { comp.hideTop = !comp.hideTop; compSave({ hideTop: comp.hideTop }); compRender(); });
+                // Two pages: the pictures, and the information about them (state, every comic chapter, matching, display).
+        const tabs = el("div");
+        tabs.className = "cc-tabs cnr-tabs";
+        tabs.setAttribute("role", "tablist");
+        const tab = (id, label, title, on, name) => { const b = el("button"); b.insertAdjacentHTML("beforeend", icon(name)); b.append(el("span", label)); b.type = "button"; b.id = id; b.title = title; b.setAttribute("role", "tab"); b.addEventListener("click", on); tabs.append(b); return b; };
+        tab("cc-pics-tab", nt("Pictures", "配圖"), nt("The comic pictures", "漫畫圖片"), () => { if (comp.overview) compOverviewToggle(); }, "image");
+        tab("cc-overview-btn", nt("Info", "資訊"), nt("What each comic chapter has (read, scenes, matched), where it is in the novel, matching and display", "各漫畫章節的狀態、對應的小說位置、比對與顯示"), () => { if (!comp.overview) compOverviewToggle(); }, "list");
+        head.append(tools);
+        const searchbar = el("div");
+        searchbar.id = "cc-searchbar";
+        searchbar.hidden = true;
+        const q = el("input");
+        q.type = "search"; q.id = "cc-q";
+        q.placeholder = nt("Search the text in the pictures", "搜尋圖片中的文字");
+        q.setAttribute("aria-label", q.placeholder);
+        q.addEventListener("input", () => compPanelSearch(q.value));
+        q.addEventListener("keydown", event => { if (event.key === "Escape") { event.stopPropagation(); q.value = ""; comp.searching = false; comp.searchOpen = false; comp.query = ""; compRender(); } });
+        searchbar.append(q);
+        const modes = el("div");
+        modes.className = "cx-seg cc-modes";
+        modes.setAttribute("role", "group");
+        for (const [value, label, hint] of [["follow", nt("Beside", "並排"), nt("The picture strip scrolls beside the text as you read", "圖片欄隨閱讀捲動")], ["inline", nt("Inline", "嵌入"), nt("Scenes are placed inside the novel, where they belong", "把場景放進小說對應位置")]]) {
+            const b = button(modes, label, () => compSetMode(value));
+            b.dataset.value = value; b.title = hint;
+        }
+        comp.scroller = el("div");
+        comp.scroller.id = "cc-scroll";
+        comp.scenesBox = el("div");
+        comp.scenesBox.id = "cc-scenes";
+        comp.overviewBox = el("div");
+        comp.overviewBox.id = "cc-overview";
+        comp.overviewBox.hidden = true;
+        comp.resultsBox = el("div");
+        comp.resultsBox.id = "cc-results";
+        comp.resultsBox.hidden = true;
+        const empty = el("div");
+        empty.id = "cc-empty";
+        empty.append(el("h3"), el("p"));
+        const choose = textButton(empty, nt("Choose from library", "從漫畫庫選擇"), () => {
+            comp.overview = false;
+            comp.hideTop = false;
+            compRender();
+            box.querySelector(comp.set && compChapters().length ? "#cc-chapter" : "#cc-set").focus();
+        }, "chip");
+        choose.classList.add("cc-choose");
+        const emptyList = el("div");
+        emptyList.id = "cc-empty-list";
+        const emptyFind = el("input");
+        emptyFind.type = "search"; emptyFind.id = "cc-empty-q";
+        emptyFind.placeholder = nt("Search your library by title", "依標題搜尋漫畫庫");
+        emptyFind.setAttribute("aria-label", emptyFind.placeholder);
+        emptyFind.addEventListener("input", () => { comp.emptyQ = emptyFind.value; compEmptyCards(empty); });
+        const sender = el("div");
+        sender.id = "cc-empty-sender";
+        sender.append(Object.assign(el("strong", nt("Send a chapter from your browser", "從瀏覽器傳送章節")), {}), Object.assign(el("p", nt("Open a chapter on the comic site and press Send with Manhua Strip Sender. It shows up here by itself.", "在漫畫網站開啟章節，按 Manhua Strip Sender 的傳送，章節會自動出現在這裡。")), {}));
+        textButton(sender, nt("Refresh library", "重新整理漫畫庫"), () => box.querySelector("#cc-reload").click(), "chip");
+        empty.children[1].after(emptyFind, emptyList);
+        empty.append(sender);
+        const activity = el("div");
+        activity.id = "cc-activity";
+        activity.hidden = true;
+        const status = el("div");
+        status.id = "cc-status";
+        status.className = "cc-status";
+        const info = el("div");
+        info.id = "cc-info";
+        info.className = "cc-info";
+        const links = el("div");
+        links.id = "cc-links";
+        links.hidden = true;
+        const pickbar = el("div");
+        pickbar.id = "cc-pickbar";
+        pickbar.hidden = true;
+        pickbar.append(el("span", nt("Click the paragraph this picture goes after. Esc cancels.", "請點選此圖要放在其後的段落。按 Esc 取消。")), textButton(el("div"), nt("Cancel", "取消"), () => compPickStop()));
+        const back = text(nt("Back to my reading", "回到閱讀位置"), "cc-back", "", () => {
+            if (compMode() === "follow") { comp.manual = false; compFollow(true); } else { comp.listManual = false; comp.expected = null; compGuessTick(); }
+        }, "primary");
+        back.hidden = true;
+        const top = el("div");
+        top.id = "cc-top";
+        const sizes = el("div");
+        sizes.className = "cc-sizes";
+        // Compact: the comic gets the room. One row to choose, three everyday buttons, the rest under "More".
+        const more = el("details");
+        more.id = "cc-more";
+        more.className = "cc-more cc-sheet";
+        more.open = !!comp.moreOpen;
+        more.addEventListener("toggle", () => { comp.moreOpen = more.open; });
+        comp.useSet = async v => { if (compAllState.running && compAllState.set !== v) { compAllState.stop = true; comp.allNote = nt("Stopping…", "正在停止…"); } compSaveBook({ set: v, chapter: "", unlinked: !v }); comp.set = v; comp.expected = null; comp.note = ""; comp.huntNote = ""; compPickStop(); comp.scenes = null; compPicsRender(true); await compOpenChapter(compChapters()[0]?.key || ""); compFollow(true); };
+        const setPicker = picker("cc-set", v => comp.useSet(v));
+        setPicker.title = nt("Comic", "漫畫");
+        const chapterPicker = picker("cc-chapter", async v => { comp.manual = true; comp.picked = Date.now(); comp.huntNote = ""; await compOpenChapter(v); compRender(); });
+        chapterPicker.title = nt("Comic chapter", "漫畫章節");
+        const titleBox = el("div");
+        titleBox.className = "cc-title";
+        titleBox.append(setPicker);
+        head.prepend(titleBox);
+        const pickRow = row(Object.assign(tool("reset", "cc-prev", nt("Previous chapter", "上一章"), () => compStep(-1)), { textContent: "‹" }), chapterPicker, Object.assign(tool("reset", "cc-next", nt("Next chapter", "下一章"), () => compStep(1)), { textContent: "›" }),
+            tool("reset", "cc-reload", nt("Look for new chapters", "重新整理"), async () => { await compRefreshList(); compRender(); }));
+        pickRow.classList.add("cc-pickrow");
+        const btnPin = text(nt("Link here", "在此連結"), "cc-pin", nt("Tie the passage you are reading to the place shown", "把目前閱讀的段落連結到畫面所在位置"), compPin, "primary");
+        const btnFollow = text(nt("Follow", "跟隨"), "cc-follow", nt("Move the picture as you read", "閱讀時自動移動畫面"), () => { comp.follow = !comp.follow; comp.manual = false; compSave({ follow: comp.follow }); compRender(); compFollow(true); }, "chip");
+        const btnLinks = text(nt("All links", "所有連結"), "cc-showlinks", nt("Every link of this comic, by comic chapter and novel chapter", "依漫畫章節與小說章節列出所有連結"), () => { comp.listOpen = !comp.listOpen; if (comp.listOpen) comp.openGroups.add(comp.chapter); compRender(); }, "chip");
+        const btnFind = text(nt("Find places", "尋找位置"), "cc-find", nt("Cut the chapter into scenes, read the bubbles and suggest where each scene goes", "切出場景、讀取對話框，並建議每個場景的位置"), () => compSuggest(false), "primary");
+        const btnKeep = text(nt("Keep all", "全部採用"), "cc-keepall", nt("Keep all suggestions", "全部採用建議"), compKeepAll);
+        const btnGo = text(nt("Go to a picture", "跳到圖片"), "cc-gopic", nt("Scrolls to the next picture of this comic in the text", "捲動到文字中下一張此漫畫的圖片"), compGoToPicture);
+        const btnAuto = text(nt("Auto-link this chapter", "自動連結本章"), "cc-auto", nt("Read the speech bubbles and match them with the novel text", "讀取對話框文字並與小說比對"), () => compAuto(false));
+        const btnUnpin = text(nt("Remove my link", "移除我的連結"), "cc-unpin", nt("Removes only a link you made yourself, the nearest one at or before where you are reading", "只移除你自己建立的連結（閱讀位置之前最近的一個）"), compUnpin);
+        const btnClear = text(nt("Clear automatic links", "清除自動連結"), "cc-clear", nt("Removes the automatic links of this comic chapter. Yours stay.", "移除本漫畫章節的自動連結，你的連結保留"), compClearAuto);
+        const btnReread = text(nt("Read pictures again", "重新讀取圖片"), "cc-reread", nt("Read the text off the pictures again, then link", "重新讀取圖片文字，然後連結"), () => compAuto(true));
+        const btnFree = text(nt("Only scenes without a place", "只看未放置"), "cc-free", nt("Show only the scenes that have no place yet", "只顯示尚未放置的場景"), () => { comp.onlyFree = !comp.onlyFree; compRender(); });
+        const btnClearPics = text(nt("Clear suggestions", "清除建議"), "cc-clearpics", nt("Removes the suggested and automatic placements of this chapter. The ones you placed stay.", "移除本章的建議與自動放置，你自己放置的保留"), compClearPics);
+        const withIcon = (btn, name) => { const label = btn.textContent; btn.textContent = ""; btn.insertAdjacentHTML("afterbegin", icon(name)); btn.append(Object.assign(el("span", label), { className: "cc-bl" })); return btn; };
+        withIcon(btnPin, "link"); withIcon(btnFollow, "locate"); withIcon(btnLinks, "list"); withIcon(btnFind, "scan"); withIcon(btnKeep, "check"); withIcon(btnGo, "gallery");
+        top.append(links);
+        const foot = el("div");
+        foot.id = "cc-foot";
+        foot.append(pickRow);
+        // The actions that are not everyday ones, as a sheet over the bar. Each says what it does under its name.
+        const sheetGroup = (cls, title, ...buttons) => { const g = el("div"); g.className = "cc-group cc-sheetgroup " + cls; const h = el("div", title); h.className = "cc-sheet-h"; g.append(h, ...buttons); return g; };
+        const sheetFind = nt("Find places", "尋找位置"), sheetKeep = nt("Keep and clear", "採用與清除");
+        more.append(el("summary", nt("More", "更多")), sheetGroup("cc-f", sheetFind, btnAuto, btnReread), sheetGroup("cc-i", sheetFind, btnFree), sheetGroup("cc-f", sheetKeep, btnClear, btnUnpin), sheetGroup("cc-i", sheetKeep, btnClearPics), sheetGroup("", nt("View", "檢視"), btnFocus, btnFold));
+        more.addEventListener("click", event => { if (event.target.closest(".cx-btn")) setTimeout(() => { more.open = false; }, 0); });
+        const moreBtn = textButton(el("div"), "\u22EF", () => { more.open = !more.open; }, "chip");
+        moreBtn.id = "cc-morebtn"; moreBtn.title = nt("More actions", "更多操作"); moreBtn.setAttribute("aria-label", moreBtn.title); moreBtn.setAttribute("aria-haspopup", "true");
+        more.addEventListener("toggle", () => { comp.moreOpen = more.open; moreBtn.setAttribute("aria-expanded", String(more.open)); });
+        const bar = el("div");
+        bar.id = "cc-bar";
+        bar.className = "cc-bar";
+        bar.append(group("cc-f", row(btnPin, btnFollow, btnLinks)), group("cc-i", row(btnFind, btnKeep, btnGo)), (() => { const c = el("div"); c.className = "cc-cluster"; c.append(btnSearch, moreBtn); return c; })());
+        const dock = el("div");
+        dock.id = "cc-dock";
+        tabs.append(modes);
+        dock.append(more, bar);
+        document.addEventListener("pointerdown", event => { if (more.open && !event.target.closest?.("#cc-dock")) more.open = false; }, true);
+        // The Info page: fixed cards around the parts that are drawn anew.
+        const card = (title, ...nodes) => { const c = el("section"); c.className = "cc-card"; if (title) c.append(el("h3", title)); c.append(...nodes); return c; };
+        const nowCard = card(nt("Now", "目前"), info);
+        comp.overviewNow = el("div");
+        comp.overviewNow.className = "cc-ov-now";
+        nowCard.append(comp.overviewNow);
+        comp.overviewDyn = el("div");
+        comp.overviewDyn.className = "cc-ov-dyn";
+        const matchCard = card(nt("Matching", "比對"),
+            Object.assign(el("p", nt("Reads the comic chapters, cuts them into scenes and matches them with the novel, downloading novel chapters as needed. Stop at any time; it carries on later where it stopped.", "讀取漫畫章節、切分場景並與小說比對，需要時下載小說章節。可隨時停止，之後會從停下處繼續。")), { className: "cc-card-note" }),
+            row(text(nt("Match every comic chapter", "比對所有漫畫章節"), "cc-matchall", nt("Reads and matches the comic chapters in the launcher that are not matched yet. Press again to stop; pressing it later carries on where it stopped.", "讀取並比對尚未比對的漫畫章節。再按一次停止；之後再按會從停下處繼續。"), compMatchAll, "primary"),
+                text(nt("Match all again", "全部重新比對"), "cc-matchagain", nt("Matches every comic chapter again from the start. Your own links and kept pictures stay.", "從頭重新比對所有漫畫章節。你自己的連結與已採用的圖片會保留。"), compMatchAllAgain)));
+        sliderControl(matchCard, nt("Comic chapters matched ahead", "預先比對的漫畫章節數"), "companionMatchAhead", 0, 10, 1, "", { apply: false });
+        segmentControl(sizes, nt("Panel side", "面板位置"), "companionSide", [["left", nt("Left", "左")], ["right", nt("Right", "右")]], { apply: false, then: () => { compSize(); window.dispatchEvent(new Event("resize")); } });
+        const displayCard = card(nt("Display", "顯示"), sizes);
+        comp.alignBox = el("div");
+        comp.alignBox.className = "cc-align";
+        const alignCard = card(nt("Alignment", "對齊"), comp.alignBox);
+        comp.chapterCards = [nowCard, alignCard, comp.overviewDyn, matchCard];
+        comp.overviewBox.append(nowCard, alignCard, comp.overviewDyn, matchCard, displayCard);
+        toggleControl(sizes, nt("Show pictures in the text", "在文字中顯示配圖"), "companionPics", { apply: false, then: () => { compPicsRender(true); compRender(); } });
+        toggleControl(sizes, nt("Pictures after one paragraph in a swipe row", "同段多張圖片以橫向滑動顯示"), "companionStack", { apply: false, then: () => compPicsRender(true) });
+        toggleControl(sizes, nt("Also group pictures of neighbouring short paragraphs", "相鄰短段落的圖片一併分組"), "companionNear", { apply: false, then: () => compPicsRender(true) });
+        compLayoutControls(sizes, selectControl, selectControl, sliderControl);
+        compMotionControls(sizes, selectControl, actionBar);
+        const sizeGroup = sizes;
+        sliderControl(sizeGroup, nt("Picture size", "圖片大小"), "picScale", 40, 160, 5, "%", { apply: false, then: () => { compApplyPicVars(); try { compApplyLayout(); compPicsRender(true); } catch { /* fine */ } } });
+        sliderControl(sizeGroup, nt("Picture width", "圖片寬度"), "companionPicWidth", 25, 100, 5, "%", { apply: false, then: () => { compApplyPicVars(); try { compPicsRender(true); } catch { /* fine */ } } });
+        sliderControl(sizeGroup, nt("Tallest picture", "圖片最大高度"), "companionPicHeight", 25, 100, 5, "%", { apply: false, then: () => { compApplyPicVars(); try { compPicsRender(true); } catch { /* fine */ } } });
+        const handle = el("div");
+        handle.id = "cc-handle";
+        handle.title = nt("Drag to resize", "拖曳調整寬度");
+        box.append(handle, head, tabs, dock, searchbar, pickbar, top, status, activity, empty, comp.scroller, comp.scenesBox, comp.resultsBox, comp.overviewBox, back, foot);
+        // Focus: only the picture follows the text; this pill is all that stays.
+        const pill = el("div");
+        pill.id = "cc-focuspill";
+        const pillBtn = (icon, title, run, id) => { const b = withId(iconButton(el("div"), icon, title, run, "mini"), id || "", title); return b; };
+        pill.append(pillBtn("chapterPrev", nt("Previous chapter", "上一章"), () => box.querySelector("#cc-prev").click()),
+            pillBtn("locate", nt("Back to my reading, or follow the text", "回到閱讀位置，或跟隨文字"), () => { const back = box.querySelector("#cc-back"); if (!back.hidden) back.click(); else box.querySelector("#cc-follow").click(); }, "cc-follow2"),
+            pillBtn("chapterNext", nt("Next chapter", "下一章"), () => box.querySelector("#cc-next").click()),
+            pillBtn("eye", nt("Show the controls", "顯示控制項"), () => { comp.focus = false; compRender(); }, "cc-unfocus"));
+        box.append(pill);
+        if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => box.style.setProperty("--cc-foot-h", (foot.offsetHeight || 0) + "px")).observe(foot);
+        st.root.append(box);
+        box.classList.add("cc-enter");
+        setTimeout(() => box.classList.remove("cc-enter"), 320);
+        comp.box = box;
+        // A scroll the reader made is not the reader taking over.
+        for (const type of ["wheel", "touchstart", "pointerdown"]) comp.scroller.addEventListener(type, () => { if (comp.follow) { comp.manual = true; compRender(); } }, { passive: true });
+        for (const type of ["wheel", "touchstart"]) comp.scenesBox.addEventListener(type, () => { if (!comp.listManual) { comp.listManual = true; compRender(); } }, { passive: true });
+        handle.addEventListener("pointerdown", event => {
+            comp.drag = { x: event.clientX, w: compWidth() };
+            handle.setPointerCapture(event.pointerId);
+        });
+        handle.addEventListener("pointermove", event => {
+            if (!comp.drag) return;
+            const moved = cfg.companionSide === "left" ? event.clientX - comp.drag.x : comp.drag.x - event.clientX;
+            const w = Math.max(280, Math.min(innerWidth - 420, comp.drag.w + moved));
+            compSave({ width: Math.round(w / innerWidth * 1000) / 10 });
+            compSize();
+        });
+        const finish = () => { if (comp.drag) { comp.drag = null; window.dispatchEvent(new Event("resize")); } };
+        handle.addEventListener("pointerup", finish);
+        handle.addEventListener("pointercancel", finish);
+        comp.follow = compState().follow !== false;
+        comp.hideTop = !!compState().hideTop;
+        comp.expected = null;
+        comp.listManual = false;
+        document.documentElement.classList.add("cnr-comp");
+        compSize();
+        compRender();
+        comp.ready = (async () => {
+            await compRefreshList();
+            comp.listAt = Date.now();
+            const saved = compBookState();
+            // This book's own choice; else the comic set for it in Downloads; else the comic with the book's name. Never
+            // another book's comic: a book without one shows none.
+            const has = name => comp.sets.some(x => x.set === name) ? name : "";
+            let fromSource = "";
+            try { fromSource = has(comicSource()?.set || ""); } catch { /* fine */ }
+            comp.set = saved.unlinked ? "" : has(saved.set || "") || fromSource || compSetByTitle() || "";
+            // The same comic saved twice, once under its simplified and once under its traditional name (an older send and a
+            // newer download): use the copy with more chapters, so one stray chapter does not stand in for the whole comic.
+            const fuller = compFullerTwin(comp.set);
+            if (fuller) {
+                const was = comp.set, n0 = comp.sets.find(x => x.set === was)?.chapters?.length || 0, n1 = comp.sets.find(x => x.set === fuller)?.chapters?.length || 0;
+                comp.set = fuller;
+                compSaveBook({ set: fuller, chapter: "" });
+                try { actLog("comic", nt("Using " + fuller + " (" + n1 + " chapters) instead of " + was + " (" + n0 + ")", "改用 " + fuller + "（" + n1 + " 章），而不是 " + was + "（" + n0 + " 章）"), "warn", "comic.set.twin", { from: was, to: fuller, had: n0, has: n1 }); } catch { /* fine */ }
+            }
+            const first = compChapters().find(c => c.key === saved.chapter) || compChapters()[0];
+            await compOpenChapter(first?.key || "");
+            compFollow(true);
+        })();
+    }
+
+    // The comic whose name is the book's name (simplified or traditional, punctuation ignored).
+    function compSetByTitle() {
+        let key = "";
+        try { key = bookTitleKey(bookTitle()); } catch { return ""; }
+        if (!key) return "";
+        // The fullest first, when the same comic is there under two names.
+        const keys = comp.sets.slice().sort((a, b) => (b.chapters?.length || 0) - (a.chapters?.length || 0)).map(x => [x.set, bookTitleKey(x.set)]);
+        return (keys.find(([, k]) => k === key) || keys.find(([, k]) => k && (k.includes(key) || key.includes(k))) || [])[0] || "";
+    }
+
+    // Another comic with the same name (in the other script) and more chapters, or "".
+    function compFullerTwin(set) {
+        if (!set) return "";
+        let key = "";
+        try { key = bookTitleKey(set); } catch { return ""; }
+        const mine = comp.sets.find(x => x.set === set)?.chapters?.length || 0;
+        const twin = comp.sets.filter(x => x.set !== set && bookTitleKey(x.set) === key).sort((a, b) => (b.chapters?.length || 0) - (a.chapters?.length || 0))[0];
+        return twin && (twin.chapters?.length || 0) > mine ? twin.set : "";
+    }
+
+    function compSize() {
+        document.documentElement.style.setProperty("--cnr-comp-w", compWidth() + "px");
+        // The panel sits on the right (the default) or on the left.
+        document.documentElement.classList.toggle("cnr-comp-left", !!comp.box && cfg.companionSide === "left");
+        pushUpdate();
+    }
+
+    function compUnmount() {
+        compUnmark();
+        compPickStop();
+        comp.box?.remove();
+        comp.box = null;
+        comp.scroller = null;
+        comp.observer?.disconnect();
+        for (const url of comp.urls.values()) URL.revokeObjectURL(url);
+        comp.urls.clear();
+        comp.meta = null;
+        comp.chapter = "";
+        comp.scenes = null;
+        comp.reader = null;
+        document.documentElement.classList.remove("cnr-comp", "cnr-comp-left");
+        document.documentElement.style.removeProperty("--cnr-comp-w");
+        pushUpdate();
+        window.dispatchEvent(new Event("resize"));
+    }
+
+    function compStep(delta) {
+        const list = compChapters(), i = list.findIndex(c => c.key === comp.chapter) + delta;
+        if (list[i]) { comp.manual = true; comp.picked = Date.now(); comp.huntNote = ""; compOpenChapter(list[i].key).then(compRender); }
+    }
+
+    // Opening and closing slide the panel in from its edge and back out, like the settings drawer.
+    function compClose() {
+        compSave({ on: false });
+        const box = comp.box;
+        if (!box || matchMedia("(prefers-reduced-motion: reduce)").matches) { compUnmount(); return; }
+        box.classList.add("cc-leave");
+        setTimeout(() => { if (comp.box === box) compUnmount(); }, 230);
+    }
+    function toggleCompanion() {
+        if (comp.box) return compClose();
+        compSave({ on: true });
+        compMount();
+        window.dispatchEvent(new Event("resize"));
+    }
+
+    // One light timer: it opens the panel with the reader when it was left open, follows the reading, and closes with the reader.
+    function companionStart() {
+        const style = document.createElement("style");
+        style.textContent = `
+#cnr-root #cnr-companion { position: fixed; top: 0; right: 0; bottom: 0; width: var(--cnr-comp-w); z-index: 2147483100; display: flex; flex-direction: column; gap: 8px; padding: max(10px, env(safe-area-inset-top)) 12px 0; background: var(--cx-surface); color: var(--cx-ink); border-left: 1px solid var(--cx-line); font: 14px/1.45 var(--cx-ui-font); box-shadow: var(--cx-shadow); writing-mode: horizontal-tb; }
+#cnr-root #cnr-companion > #cc-scroll, #cnr-root #cnr-companion > #cc-scenes, #cnr-root #cnr-companion > #cc-results { margin-inline: -12px; }
+#cnr-root #cnr-companion .cc-header { padding-right: 0; }
+#cnr-root #cnr-companion .cc-card { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 12px; background: var(--cx-panel-dense); }
+#cnr-root #cnr-companion .cc-card > h3 { margin: 0; font: 600 14px/1.3 var(--cx-ui-font); color: var(--cx-ink); }
+#cnr-root #cnr-companion .cc-card-note { margin: 0; color: var(--cx-ink-2); font-size: 12.5px; }
+#cnr-root #cnr-companion .cc-ov-now, #cnr-root #cnr-companion .cc-ov-dyn { display: flex; flex-direction: column; gap: 6px; }
+#cnr-root #cnr-companion .cc-ov-now:empty { display: none; }
+#cnr-root #cnr-companion .cc-line.has-x { display: flex; align-items: flex-start; gap: 8px; }
+#cnr-root #cnr-companion .cc-line.has-x > span { flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+#cnr-root #cnr-companion .cc-x { flex: none; width: 22px; height: 22px; margin: -2px -4px -2px 0; border-radius: 6px; color: var(--cx-ink-2); background: none; font-size: 16px; line-height: 1; }
+#cnr-root #cnr-companion .cc-x:hover { background: var(--cx-hover); color: var(--cx-ink); }
+#cnr-root #cnr-companion .cc-tools { display: flex; gap: 2px; }
+#cnr-root #cnr-companion #cc-top { display: flex; flex-direction: column; gap: 8px; }
+#cnr-root #cnr-companion #cc-top[hidden], #cnr-root #cnr-companion [hidden] { display: none !important; }
+#cnr-root #cnr-companion .cc-row { display: flex; gap: 6px; align-items: center; }
+#cnr-root #cnr-companion .cc-row > .cx-btn { flex: 1 1 0; }
+#cnr-root #cnr-companion .cc-row > .cx-btn.cx-chip { flex: none; }
+#cnr-root #cnr-companion .cc-row > .cx-btn.cx-chip:last-child:not(:first-child) { flex: 1 1 0; }
+#cnr-root #cnr-companion .cc-group { display: flex; flex-direction: column; gap: 8px; }
+#cnr-root #cnr-companion[data-mode="follow"] .cc-i, #cnr-root #cnr-companion[data-mode="inline"] .cc-f { display: none; }
+#cnr-root #cnr-companion select.cx-select { flex: 1; max-width: 100%; width: 100%; }
+#cnr-root #cnr-companion .cc-sizes { display: flex; flex-direction: column; gap: 4px; }
+#cnr-root #cnr-companion #cc-searchbar input { width: 100%; padding: 8px 12px; border-radius: 10px; background: var(--cx-field, var(--cx-hover)); border: 1px solid var(--cx-line); }
+#cnr-root #cnr-companion #cc-pickbar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--cx-accent); color: var(--cx-on-accent); }
+#cnr-root #cnr-companion #cc-pickbar span { flex: 1; }
+#cnr-root #cnr-companion #cc-pickbar .cx-btn { color: inherit; border-color: color-mix(in srgb, currentColor 40%, transparent); }
+#cnr-root #cnr-companion { gap: 6px; }
+#cnr-root #cnr-companion #cc-top { gap: 6px; }
+#cnr-root #cnr-companion .cc-modes { padding: 3px; }
+#cnr-root #cnr-companion .cc-modes button { padding: 5px 10px; min-height: 0; font-size: 13px; }
+#cnr-root #cnr-companion #cc-top .cx-btn { padding: 6px 10px; min-height: 0; font-size: 13px; }
+#cnr-root #cnr-companion .cc-pickrow select.cx-select { padding-block: 6px; font-size: 13px; }
+#cnr-root #cnr-companion .cc-pickrow #cc-set { flex: 0 1 38%; min-width: 0; }
+#cnr-root #cnr-companion .cc-pickrow #cc-chapter { flex: 1 1 auto; min-width: 0; }
+#cnr-root #cnr-companion .cc-more > summary { cursor: pointer; padding: 2px 2px; font-size: 13px; color: var(--cx-ink-2); list-style: none; display: flex; align-items: center; gap: 6px; }
+#cnr-root #cnr-companion .cc-more > summary::-webkit-details-marker { display: none; }
+#cnr-root #cnr-companion .cc-more > summary::before { content: "▸"; font-size: 11px; transition: transform .15s; }
+#cnr-root #cnr-companion .cc-more[open] > summary::before { transform: rotate(90deg); }
+#cnr-root #cnr-companion .cc-more-body { display: flex; flex-direction: column; gap: 6px; padding-top: 6px; }
+#cnr-root #cnr-companion[data-mode="follow"] .cc-more-body .cc-i, #cnr-root #cnr-companion[data-mode="inline"] .cc-more-body .cc-f { display: none; }
+#cnr-root #cnr-companion #cc-status, #cnr-root #cnr-companion #cc-info { display: flex; flex-direction: column; gap: 5px; }
+#cnr-root #cnr-companion #cc-info:empty, #cnr-root #cnr-companion #cc-status:empty { display: none; }
+#cnr-root #cnr-companion .cc-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+#cnr-root #cnr-companion .cc-chip { padding: 3px 9px; border-radius: 999px; background: var(--cx-panel-dense); color: var(--cx-ink); font: 12.5px/1.35 var(--cx-ui-font); }
+#cnr-root #cnr-companion .cc-chip.is-ok { color: #5fcf91; background: color-mix(in srgb, #5fcf91 14%, transparent); }
+#cnr-root #cnr-companion .cc-chip.is-warn { color: #f2b35c; background: color-mix(in srgb, #f2b35c 14%, transparent); }
+#cnr-root #cnr-companion .cc-chip.is-accent { color: var(--cx-ink); background: color-mix(in srgb, var(--cx-accent) 24%, transparent); }
+#cnr-root #cnr-companion .cc-chip.is-dim { color: var(--cx-ink-2); }
+#cnr-root #cnr-companion .cc-line { padding: 5px 10px; border-radius: 8px; font: 13px/1.4 var(--cx-ui-font); color: var(--cx-ink); background: var(--cx-panel-dense); border-left: 3px solid transparent; }
+#cnr-root #cnr-companion .cc-line.is-note { background: color-mix(in srgb, var(--cx-accent) 16%, transparent); border-left-color: var(--cx-accent); }
+#cnr-root #cnr-companion .cc-line.is-event { background: color-mix(in srgb, #5fcf91 13%, transparent); border-left-color: #5fcf91; }
+#cnr-root #cnr-companion .cc-line.is-ok { border-left-color: #5fcf91; }
+#cnr-root #cnr-companion .cc-line.is-warn { border-left-color: #f2b35c; background: color-mix(in srgb, #f2b35c 12%, transparent); }
+#cnr-root #cnr-companion .cc-line.is-muted { background: none; padding-block: 0; color: var(--cx-ink-2); font-size: 12.5px; }
+@media (prefers-color-scheme: light) { #cnr-root #cnr-companion .cc-chip.is-ok { color: #1f8a52; } #cnr-root #cnr-companion .cc-chip.is-warn { color: #9a5d00; } }
+#cnr-root #cnr-companion #cc-links { max-height: 34vh; overflow-y: auto; border-radius: 10px; border: 1px solid var(--cx-line); scrollbar-width: thin; }
+#cnr-root #cnr-companion .cc-sum { padding: 6px 10px; color: var(--cx-ink-2); font-size: 12px; }
+#cnr-root #cnr-companion .cc-gh { display: flex; width: 100%; gap: 8px; align-items: baseline; padding: 7px 10px; text-align: left; border-top: 1px solid var(--cx-line); }
+#cnr-root #cnr-companion .cc-gh:hover { background: var(--cx-hover); }
+#cnr-root #cnr-companion .cc-gh.is-here .cc-gt { font-weight: 650; }
+#cnr-root #cnr-companion .cc-gt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#cnr-root #cnr-companion .cc-gc { flex: none; font-size: 11px; color: var(--cx-ink-2); }
+#cnr-root #cnr-companion .cc-nh { display: flex; gap: 8px; align-items: baseline; padding: 4px 10px 2px 22px; font-size: 12px; }
+#cnr-root #cnr-companion .cc-nh.is-reading .cc-gt { color: var(--cx-accent); }
+#cnr-root #cnr-companion .cc-link { display: flex; gap: 8px; align-items: center; padding: 3px 8px 3px 22px; font-size: 12.5px; }
+#cnr-root #cnr-companion .cc-link .cc-q { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+#cnr-root #cnr-companion .cc-link .cc-q:hover { text-decoration: underline; }
+#cnr-root #cnr-companion .cc-link button { padding: 0 7px; color: var(--cx-ink-2); }
+#cnr-root #cnr-companion .cc-tag { min-width: 3.4em; padding: 1px 6px; border-radius: 6px; text-align: center; font-size: 11px; background: var(--cx-hover); }
+#cnr-root #cnr-companion .is-mine .cc-tag { background: var(--cx-accent); color: var(--cx-on-accent); }
+#cnr-root #cnr-companion #cc-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; background: #000; scrollbar-width: thin; }
+#cnr-root #cnr-companion .cc-strip { width: 100%; background: #111; }
+#cnr-root #cnr-companion .cc-strip img { display: block; width: 100%; height: 100%; user-select: none; }
+#cnr-root #cnr-companion #cc-scenes, #cnr-root #cnr-companion #cc-results { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 12px 16px; scrollbar-width: thin; }
+#cnr-root #cnr-companion #cc-scenes { display: flex; flex-direction: column; gap: 14px; }
+#cnr-root #cnr-companion #cc-scenes[hidden], #cnr-root #cnr-companion #cc-results[hidden], #cnr-root #cnr-companion #cc-scroll[hidden] { display: none; }
+#cnr-root #cnr-companion .cc-card { flex: none; border-radius: 12px; overflow: hidden; border: 1px solid var(--cx-line); background: var(--cx-raised); }
+#cnr-root #cnr-companion .cc-card.is-sug { border-color: var(--cx-accent); border-style: dashed; }
+#cnr-root #cnr-companion .cc-card.is-guess { border-color: var(--cx-accent); box-shadow: 0 0 0 2px var(--cx-accent); }
+#cnr-root #cnr-companion .cc-cap { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 10px; font-size: 12.5px; }
+#cnr-root #cnr-companion .cc-badge { align-self: flex-start; padding: 1px 8px; border-radius: 999px; background: var(--cx-accent); color: var(--cx-on-accent); font-size: 11.5px; font-weight: 600; }
+#cnr-root #cnr-companion .cc-where { color: var(--cx-ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#cnr-root #cnr-companion .cc-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+#cnr-root #cnr-companion .cc-actions .cx-btn { padding: 5px 10px; font-size: 12.5px; }
+#cnr-root #cnr-companion .cc-hit { padding: 2px 0 6px; border-bottom: 1px solid var(--cx-line); }
+#cnr-root #cnr-companion .cc-hit .cx-btn { padding: 3px 8px; font-size: 12px; margin: 0 10px; }
+#cnr-root #cnr-companion .cc-hit-meta { display: block; padding: 0 10px; color: var(--cx-ink-2); font-size: 12px; }
+#cnr-root #cnr-companion #cc-empty { margin: 8px 12px; padding: 16px; border: 1px solid var(--cx-border); border-radius: 12px; background: var(--cx-surface); }
+#cnr-root #cc-empty h3 { margin: 0; font-size: 1.1em; }
+#cnr-root #cc-empty p { margin: 8px 0 14px; }
+#cnr-root #cc-empty button { margin: 0 6px 4px 0; min-height: 40px; }
+#cnr-root .cc-align select { max-width: 100%; min-width: 0; }
+#cnr-root .cc-align .cc-al-pick { display: flex; gap: 8px; align-items: stretch; margin: 4px 0 2px; }
+#cnr-root .cc-align .cc-al-pick select { flex: 1; min-width: 0; min-height: 44px; }
+#cnr-root .cc-align .cc-al-pick .cx-btn { flex: none; min-height: 44px; padding: 0 18px; }
+#cnr-root #cnr-companion #cc-back { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); box-shadow: 0 4px 16px #0006; }
+#cnr-root #cnr-companion #cc-handle { position: absolute; left: -5px; top: 0; bottom: 0; width: 10px; cursor: col-resize; z-index: 2; touch-action: none; }
+#cnr-root #cnr-companion #cc-handle:hover, #cnr-root #cnr-companion #cc-handle:active { background: var(--cx-accent); opacity: .45; }
+#cnr-root .cc-scene { position: relative; overflow: hidden; background: #111; margin-inline: auto; }
+#cnr-root .cc-scene img { display: block; position: absolute; user-select: none; }
+#cnr-root #cnr-content .cc-fig { display: block; margin: 1.2em auto; break-inside: avoid; writing-mode: horizontal-tb; direction: ltr; text-align: center; user-select: none; -webkit-user-select: none; max-width: 100%; }
+#cnr-root #cnr-content .cc-fig .cc-slot { min-height: 60px; }
+#cnr-root #cnr-content .cc-fig.is-sug .cc-scene::after { content: ""; position: absolute; inset: 0; z-index: 3; border: 2px dashed var(--cx-accent); border-radius: inherit; pointer-events: none; box-shadow: inset 0 0 0 1px #0006; }
+#cnr-root #cnr-content .cc-fig figcaption { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: center; margin-top: 8px; font: 12.5px/1.3 var(--cx-ui-font); color: var(--cx-ink-2); letter-spacing: normal; -webkit-text-stroke: 0; text-shadow: none; }
+#cnr-root #cnr-content .cc-fig figcaption .cc-state { margin-right: 4px; }
+#cnr-root #cnr-content .cc-fig figcaption .cx-btn { padding: 4px 11px; font-size: 12.5px; color: var(--cx-ink); background: var(--cx-panel-dense); }
+#cnr-root #cnr-content .cc-fig figcaption .cx-btn.cx-primary { background: var(--cx-accent); color: var(--cx-on-accent); }
+html .cnr-sentence.cc-m { text-decoration: underline solid; text-decoration-color: var(--cx-accent, #8b7bff); text-decoration-thickness: 2px; text-underline-offset: 4px; }
+html .cnr-sentence.cc-a { text-decoration: underline dotted; text-decoration-color: #8a8a8a; text-underline-offset: 4px; }
+html.cc-picking #cnr-content .cnr-paragraph { cursor: crosshair; }
+#cnr-root #cnr-content .cc-stack { break-inside: avoid; display: block; margin: 1.2em auto; max-width: 100%; writing-mode: horizontal-tb; direction: ltr; text-align: center; }
+#cnr-root #cnr-content .cc-stack-row { display: flex; align-items: flex-start; overflow-x: auto; overflow-y: hidden; transition: height .2s; scroll-snap-type: x mandatory; scrollbar-width: none; }
+#cnr-root #cnr-content .cc-stack-row .cc-fig { flex: 0 0 100%; scroll-snap-align: center; margin: 0; }
+#cnr-root #cnr-content .cc-stack-bar { break-after: avoid; display: flex; gap: 8px; align-items: center; justify-content: center; margin: 0 0 8px; font: 12.5px/1.3 var(--cx-ui-font); color: var(--cx-ink-2); letter-spacing: normal; -webkit-text-stroke: 0; text-shadow: none; }
+#cnr-root #cnr-content .cc-stack-bar .cx-btn { padding: 2px 12px; color: var(--cx-ink); background: var(--cx-panel-dense); }
+#cnr-root #cnr-companion #cc-activity { display: flex; align-items: center; gap: 8px; padding: 6px 10px; margin: 0 0 6px; border-radius: 8px; background: var(--cx-panel-dense); color: var(--cx-ink); font: 12.5px/1.35 var(--cx-ui-font); white-space: pre-line; }
+#cnr-root #cnr-companion #cc-activity::before { content: ""; flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--cx-accent); animation: cc-pulse 1.1s ease-in-out infinite; }
+@keyframes cc-pulse { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { #cnr-root #cnr-companion #cc-activity::before { animation: none; } }
+#cnr-root #cc-ask { position: fixed; z-index: 2147483120; right: 16px; bottom: calc(var(--cx-player-h, 80px) + 20px); width: min(380px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border-radius: 16px; background: var(--cx-surface); color: var(--cx-ink); border: 1px solid var(--cx-line); box-shadow: var(--cx-shadow); font: 13.5px/1.5 var(--cx-ui-font); animation: cc-ask-in .22s cubic-bezier(.2,.8,.2,1); }
+#cnr-root #cc-ask.is-leaving { opacity: 0; transform: translateY(8px); transition: opacity .18s, transform .18s; }
+#cnr-root #cc-ask .cc-ask-title { font-size: 14.5px; }
+#cnr-root #cc-ask .cc-ask-text { margin: 0; color: var(--cx-ink-2); }
+#cnr-root #cc-ask .cc-ask-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
+html.cnr-comp #cnr-root #cc-ask { right: calc(var(--cnr-comp-w) + 16px); }
+html.cnr-comp.cnr-comp-left #cnr-root #cc-ask { right: 16px; }
+@keyframes cc-ask-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { #cnr-root #cc-ask { animation: none; } }
+#cc-waitpill { position: fixed; left: 50%; top: 12px; transform: translateX(-50%); z-index: 2147482000; max-width: min(92vw, 640px); padding: 7px 14px 7px 30px; border-radius: 999px; background: var(--cx-panel, #1d1f25); color: var(--cx-ink, #e6e2d8); border: 1px solid var(--cx-line, #ffffff22); box-shadow: 0 4px 18px #0005; font: 13px/1.35 var(--cx-ui-font, system-ui); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+#cc-waitpill::before { content: ""; position: absolute; left: 12px; top: 50%; width: 9px; height: 9px; margin-top: -4.5px; border-radius: 50%; background: var(--cx-accent, #8b7bff); animation: cc-pulse 1.1s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { #cc-waitpill::before { animation: none; } }
+html.cnr-comp #cc-waitpill { left: calc((100vw - var(--cnr-comp-w, 0px)) / 2); max-width: min(calc(92vw - var(--cnr-comp-w, 0px)), 640px); }
+/* Status messages stay clear of the comic panel and of the "still being prepared" pill: beside the panel, under the pill, and at the bottom on a phone where the panel fills the screen. */
+html.cnr-comp #cnr-root #cnr-status { left: calc((100vw - var(--cnr-comp-w, 0px)) / 2); max-width: min(560px, calc(100vw - var(--cnr-comp-w, 0px) - 32px)); }
+html.cnr-comp.cnr-comp-left #cnr-root #cnr-status { left: calc(var(--cnr-comp-w) + (100vw - var(--cnr-comp-w)) / 2); }
+html:has(#cc-waitpill) #cnr-root #cnr-status { top: calc(max(12px, env(safe-area-inset-top)) + 44px); }
+@media (max-width: 760px) { html.cnr-comp #cnr-root #cnr-status { left: 50%; max-width: calc(100vw - 32px); top: auto; bottom: max(24px, env(safe-area-inset-bottom)); } }
+#cnr-root #cnr-companion #cc-overview { flex: 1; min-height: 0; overflow-y: auto; margin-inline: -12px; padding: 4px 12px 16px; display: flex; flex-direction: column; gap: 12px; --dl-text: #d9a441; --dl-empty: color-mix(in srgb, var(--fg) 12%, transparent); scrollbar-width: thin; }
+#cnr-root #cnr-companion .cc-ov-card { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 12px; background: var(--cx-panel-dense); }
+#cnr-root .cc-ov-dl { --dl-c: #b48cf0; }
+#cnr-root .cc-ov-read { --dl-c: #d9a441; }
+#cnr-root .cc-ov-scenes { --dl-c: #4fc3c8; }
+#cnr-root .cc-ov-match { --dl-c: #5fcf91; }
+#cnr-root .cc-ov-here { --dl-c: var(--cx-ink); }
+#cnr-root .cc-ov-lanes .cx-dl-cells i { cursor: pointer; }
+#cnr-root .cc-ov-lanes .cx-dl-cells i.skipped { background: repeating-linear-gradient(135deg, transparent 0 4px, color-mix(in srgb, var(--fg, #ccc) 18%, transparent) 4px 6px); }
+#cnr-root .cc-ov-here .cx-dl-cells { height: 12px; }
+#cnr-root .cc-ov-here .cx-dl-cells i.ahead { background: color-mix(in srgb, var(--cx-accent) 30%, transparent); }
+#cnr-root .cc-ov-here .cx-dl-cells i.here { background: var(--cx-accent); }
+#cnr-root .cc-ov-legend span.dl::before { background: #b48cf0; }
+#cnr-root .cc-ov-legend span.read::before { background: #d9a441; }
+#cnr-root .cc-ov-legend span.scenes::before { background: #4fc3c8; }
+#cnr-root .cc-ov-legend span.match::before { background: #5fcf91; }
+#cnr-root .cc-ov-legend span.here::before { background: var(--cx-accent); border-radius: 2px; }
+#cnr-root .cc-ov-legend span.ahead::before { background: color-mix(in srgb, var(--cx-accent) 30%, transparent); }
+#cnr-root .cc-ov-legend span.skip::before { background: repeating-linear-gradient(135deg, transparent 0 3px, color-mix(in srgb, var(--fg, #ccc) 30%, transparent) 3px 5px); }
+#cnr-root #cnr-downloads .cc-comic-head .cx-book-head { display: flex; align-items: flex-start; gap: 12px; }
+#cnr-root #cnr-downloads .cc-comic-head .cx-book-words { flex: 1; min-width: 0; }
+#cnr-root #cnr-downloads .cc-comic-head .cx-book-title { font-size: 17px; }
+#cnr-root #cnr-downloads .cc-comic-map { display: flex; flex-direction: column; gap: 10px; }
+#cnr-root #cnr-downloads .cc-comic-modes { width: 100%; }
+#cnr-root #cnr-downloads .cc-comic-explain { display: flex; align-items: center; gap: 12px; min-height: 36px; color: var(--cx-ink-2); font-size: 13px; line-height: 1.45; }
+#cnr-root #cnr-downloads .cc-comic-stepper { flex: none; display: inline-flex; align-items: center; gap: 6px; }
+#cnr-root #cnr-downloads .cc-comic-stepper .cx-btn { width: 32px; height: 32px; padding: 0; justify-content: center; font-size: 17px; }
+#cnr-root #cnr-downloads .cc-comic-stepper strong { min-width: 26px; text-align: center; color: var(--cx-ink); font-size: 16px; font-variant-numeric: tabular-nums; }
+#cnr-root #cnr-downloads .cc-comic-live:empty { display: none; }
+#cnr-root #cnr-downloads .cc-comic-live { display: flex; flex-direction: column; gap: 8px; }
+#cnr-root #cnr-downloads .cc-comic-plan-card .cx-chips .cx-btn.cx-primary, #cnr-root #cnr-downloads .cx-audio-add .cc-comic-find .cx-btn.cx-primary, #cnr-root #cnr-downloads .cc-comic-pick .cc-comic-find .cx-btn.cx-primary { flex: 1; justify-content: center; }
+#cnr-root #cnr-downloads .cc-comic-results { display: flex; flex-direction: column; }
+#cnr-root #cnr-downloads .cc-comic-found { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--cx-line); }
+#cnr-root #cnr-downloads .cc-comic-found .cx-book-words { flex: 1; min-width: 0; }
+#cnr-root #cnr-downloads .cc-comic-paste { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--cx-ink-2); }
+#cnr-root #cnr-downloads .cc-comic-auto .cx-narr-status { margin-top: 2px; }
+#cnr-root .cc-comic-card .cc-comic-line { margin: 0; font-size: 13px; color: var(--cx-ink-2); }
+#cnr-root .cc-comic-card .cc-comic-line:empty { display: none; }
+#cnr-root .cc-comic-card .cc-comic-line.is-running { color: var(--cx-ink); padding: 6px 10px; border-radius: 8px; background: color-mix(in srgb, var(--cx-accent) 16%, transparent); }
+#cnr-root .cc-comic-card .cc-comic-line.is-warn { color: #f2b35c; }
+#cnr-root .cc-comic-card .cc-comic-plan { color: var(--cx-ink); }
+#cnr-root .cc-align { display: flex; flex-direction: column; gap: 8px; }
+#cnr-root #cnr-companion #cc-scroll { transition: opacity .2s ease, transform .26s cubic-bezier(.2,.8,.2,1); }
+html[data-cc-chapter="fade"] #cnr-root #cnr-companion #cc-scroll:is(.cc-fading, .cc-entering) { opacity: 0; }
+html[data-cc-chapter="slide"] #cnr-root #cnr-companion #cc-scroll.cc-fading { opacity: 0; transform: translateX(-28px); }
+html[data-cc-chapter="slide"] #cnr-root #cnr-companion #cc-scroll.cc-entering { opacity: 0; transform: translateX(28px); transition: none; }
+html[data-cc-chapter="fade"] #cnr-root #cnr-companion #cc-scroll.cc-entering { transition: none; }
+html[data-cc-layout="spread"] { --cc-col-eff: min(var(--cc-col, 340px), calc((100vw - var(--cnr-pl, 0px) - var(--cnr-pr, 0px)) * .3)); }
+/* Layouts. Beside: floated, text wraps. Own column: hangs in a column beside the text (the text box grows to make room). */
+#cnr-root .cnr-chapter::after { content: ""; display: block; clear: both; }
+html[data-cc-layout="beside"] #cnr-root #cnr-content .cc-place { float: right; clear: both; width: calc(var(--cc-float-w, 42%) * var(--cc-fit, 1)); margin: .35em 0 .9em 1.3em; }
+html[data-cc-layout="beside"] #cnr-root #cnr-content .cc-place.cc-side-left { float: left; clear: both; margin: .35em 1.3em .9em 0; }
+html[data-cc-layout="spread"] #cnr-root #cnr-content { width: min(calc(100% - 36px), calc(var(--width) + var(--cc-col-eff) + 40px)) !important; max-width: none !important; }
+html[data-cc-layout="spread"] #cnr-root #cnr-content .cnr-chapter { padding-right: calc(var(--cc-col-eff) + 40px); }
+html[data-cc-layout="spread"] #cnr-root #cnr-content .cnr-chapter:has(.cc-side-left) { padding-right: 0; padding-left: calc(var(--cc-col-eff) + 40px); }
+html[data-cc-layout="spread"] #cnr-root #cnr-content .cc-place { float: right; clear: right; width: var(--cc-col-eff); margin: .3em calc(-1 * (var(--cc-col-eff) + 40px)) 1em 0; opacity: .5; transition: opacity .3s ease; }
+html[data-cc-layout="spread"] #cnr-root #cnr-content .cc-place.cc-side-left { float: left; clear: left; margin: .3em 0 1em calc(-1 * (var(--cc-col-eff) + 40px)); }
+html[data-cc-layout="spread"] #cnr-root #cnr-content .cc-place:is(.is-near, :hover, :focus-within) { opacity: 1; }
+#cnr-root #cnr-content .cc-place .cc-scene { width: min(100%, calc(var(--cc-pic-h, 60) * 1vh * var(--r, 1))) !important; }
+#cnr-root #cnr-content .cc-place figcaption { font-size: 12px; }
+#cnr-root #cnr-content .cc-stack.cc-place { margin-top: .35em; }
+/* Vertical text: a picture between columns is sized by the screen's height; beside it floats to the top or bottom of the columns. */
+#cnr-root[data-orientation="vertical"] #cnr-content :is(.cc-fig, .cc-stack) { width: clamp(200px, 40vh, 380px); margin: auto 1.1em; }
+#cnr-root[data-orientation="vertical"] #cnr-content .cc-stack-row .cc-fig { width: 100%; margin: 0; }
+/* Vertical text, laid out like a book by the picture's shape (data-cc-shape): landscape across the bottom, panoramic across the
+   top, square at the top with the columns around it, portrait and double as a full-height column, full on a page of its own.
+   --cc-W / --cc-H are the page (or the window when scrolling). Spreads keep a leaf per picture. */
+#cnr-root[data-orientation="vertical"] #cnr-content { --cc-W: var(--page-width, 80vw); --cc-H: var(--page-height, calc(100vh - 150px)); }
+#cnr-root[data-orientation="vertical"] #cnr-content [data-cc-shape] { box-sizing: border-box; width: auto; max-width: none; padding: 0; overflow: visible; margin: 8px 16px; }
+#cnr-root[data-orientation="vertical"] #cnr-content [data-cc-shape] .cc-scene { max-width: none; }
+#cnr-root[data-orientation="vertical"] #cnr-content [data-cc-shape="landscape"] { float: inline-end; clear: both; }
+#cnr-root[data-orientation="vertical"] #cnr-content [data-cc-shape="landscape"] .cc-scene { width: min(calc(var(--cc-W) - 48px), calc((var(--cc-W) - 48px) * var(--cc-kw, 1)), calc(var(--cc-H) * .5 * var(--r) * var(--cc-kh, 1))) !important; }
+#cnr-root[data-orientation="vertical"] #cnr-content [data-cc-shape="panoramic"] { float: inline-start; clear: both; }
+#cnr-root[data-orientation="vertical"] #cnr-content [data-cc-shape="panoramic"] .cc-scene { width: min(calc(var(--cc-W) - 48px), calc((var(--cc-W) - 48px) * var(--cc-kw, 1)), calc(var(--cc-H) * .3 * var(--r) * var(--cc-kh, 1))) !important; }
+#cnr-root[data-orientation="vertical"] #cnr-content [data-cc-shape="square"] { float: inline-start; clear: both; }
+#cnr-root[data-orientation="vertical"] #cnr-content [data-cc-shape="square"] .cc-scene { width: min(calc(var(--cc-W) - 48px), calc(var(--cc-W) * .5 * var(--cc-kw, 1)), calc(var(--cc-H) * .5 * var(--r) * var(--cc-kh, 1))) !important; }
+#cnr-root[data-orientation="vertical"] #cnr-content [data-cc-shape="portrait"] .cc-scene, #cnr-root[data-orientation="vertical"][data-navigation="continuous"] #cnr-content [data-cc-shape="full"] .cc-scene { width: min(calc(var(--cc-W) * .6 * var(--cc-kw, 1)), calc((var(--cc-H) - 90px) * var(--r)), calc((var(--cc-H) - 90px) * var(--r) * var(--cc-kh, 1))) !important; }
+#cnr-root[data-orientation="vertical"] #cnr-content [data-cc-shape="double"] { width: auto; }
+#cnr-root[data-orientation="vertical"] #cnr-content [data-cc-shape="double"] .cc-stack-row { flex-direction: column; overflow: visible; height: auto !important; gap: 10px; }
+#cnr-root[data-orientation="vertical"] #cnr-content [data-cc-shape="double"] .cc-stack-row .cc-fig { flex: 0 0 auto; width: auto; }
+#cnr-root[data-orientation="vertical"] #cnr-content [data-cc-shape="double"] .cc-stack-bar { display: none; }
+#cnr-root[data-orientation="vertical"] #cnr-content [data-cc-shape="double"] .cc-scene { width: min(calc(var(--cc-W) * .5 * var(--cc-kw, 1)), calc(((var(--cc-H) - 150px) / var(--n, 2)) * var(--r) * var(--cc-kh, 1))) !important; }
+#cnr-root[data-orientation="vertical"][data-navigation="paginated"][data-page-arrangement="spread"] #cnr-content { --cc-W: var(--leaf-width); }
+#cnr-root[data-orientation="vertical"][data-navigation="paginated"][data-page-arrangement="spread"] #cnr-content [data-cc-shape="full"] .cc-scene { width: min(calc(var(--cc-W) - 24px), calc((var(--cc-H) - 90px) * var(--r))) !important; }
+/* Pages: a full-page picture and any picture not yet measured take a page of their own. */
+#cnr-root[data-orientation="vertical"][data-navigation="paginated"]:not([data-page-arrangement="spread"]) #cnr-content :is(.cc-fig,.cc-stack):is(:not([data-cc-shape]), [data-cc-shape="full"]) { box-sizing:border-box; width:var(--page-width); max-width:var(--page-width); max-height:var(--page-height); margin:0; padding:6px 14px; overflow:hidden; }
+#cnr-root[data-orientation="vertical"][data-navigation="paginated"]:not([data-page-arrangement="spread"]) #cnr-content .cc-stack-row .cc-fig { width:100%; max-width:100%; padding:0; }
+#cnr-root[data-orientation="vertical"][data-navigation="paginated"]:not([data-page-arrangement="spread"]) #cnr-content [data-cc-shape="full"] .cc-scene { width: min(calc(var(--cc-W) - 40px), calc((var(--cc-H) - 90px) * var(--r))) !important; }
+#cnr-root[data-orientation="vertical"][data-page-arrangement="spread"][data-navigation="paginated"] #cnr-content :is(.cc-fig,.cc-stack):is(:not([data-cc-shape]), [data-cc-shape="full"]) { box-sizing:border-box; width:var(--leaf-width); max-width:var(--leaf-width); max-height:var(--page-height); margin:0; padding:6px; overflow:auto; }
+#cnr-root[data-orientation="vertical"][data-page-arrangement="spread"][data-navigation="paginated"] #cnr-content .cc-stack-row .cc-fig { width:100%; max-width:100%; }
+html[data-cc-layout="beside"] #cnr-root[data-orientation="vertical"] #cnr-content .cc-place { float: inline-end; clear: both; width: clamp(150px, 30vh, 300px); margin: 0 1em; }
+html[data-cc-layout="beside"] #cnr-root[data-orientation="vertical"] #cnr-content .cc-place.cc-side-left { float: inline-start; clear: both; margin: 0 1em; }
+/* The shape rules above size the picture itself; the beside layout's own width must not squeeze the box the picture lives in. */
+html[data-cc-layout] #cnr-root[data-orientation="vertical"] #cnr-content .cc-place[data-cc-shape] { width: auto; max-width: none; margin: 8px 16px; }
+html[data-cc-layout] #cnr-root[data-orientation="vertical"] #cnr-content .cc-place[data-cc-shape="landscape"] { float: inline-end; }
+/* A picture as tall as the columns leaves no room beside it (the text would fall one character per column): it is a column of its own. */
+html[data-cc-layout] #cnr-root[data-orientation="vertical"][data-navigation="continuous"] #cnr-content .cc-place:is([data-cc-shape="portrait"], [data-cc-shape="double"], [data-cc-shape="full"], :not([data-cc-shape])) { float: none; }
+html[data-cc-layout] #cnr-root[data-orientation="vertical"] #cnr-content .cc-place[data-cc-shape="panoramic"], html[data-cc-layout] #cnr-root[data-orientation="vertical"] #cnr-content .cc-place[data-cc-shape="square"] { float: inline-start; }
+/* Cinematic text: pictures dim and curve away with the sentences around them. */
+#cnr-root[data-text-layout="transcript"] #cnr-content .cc-place, #cnr-root[data-text-layout="transcript"] #cnr-content .cc-fig { opacity: var(--cnr-fade, 1); transition: opacity .15s linear; }
+/* Frames */
+html[data-cc-frame="rounded"] #cnr-root #cnr-content .cc-scene { border-radius: 10px; }
+html[data-cc-frame="card"] #cnr-root #cnr-content .cc-scene { border-radius: 14px; box-shadow: 0 10px 30px rgba(0,0,0,.45), 0 0 0 1px color-mix(in srgb, var(--fg, #fff) 10%, transparent); }
+/* Buttons only when pointing at the picture */
+html[data-cc-buttons="hover"] #cnr-root #cnr-content .cc-fig figcaption { opacity: 0; transition: opacity .15s; }
+html[data-cc-buttons="hover"] #cnr-root #cnr-content .cc-fig:is(:hover, :focus-within) figcaption { opacity: 1; }
+html[data-cc-arrive="slide"] #cnr-root #cnr-content .cc-fig.cc-side-left { --cc-from: translateX(-40px); }
+html[data-cc-arrive="slide"] #cnr-root #cnr-content .cc-fig.cc-side-right { --cc-from: translateX(40px); }
+/* Pictures arriving: hidden in their "before" state below the screen, eased into place once when scrolled to. */
+#cnr-root #cnr-content .cc-fig.cc-pre { opacity: 0; transform: var(--cc-from, none); filter: var(--cc-blur, none); }
+#cnr-root #cnr-content .cc-fig.cc-in { transition: opacity .34s ease-out, transform var(--cc-dur, .45s) var(--cc-ease, cubic-bezier(.2,.8,.2,1)), filter .4s ease-out; }
+html[data-cc-arrive="rise"] { --cc-from: translateY(22px); }
+html[data-cc-arrive="drop"] { --cc-from: translateY(-30px) scale(.97); --cc-ease: cubic-bezier(.18,1.35,.4,1); --cc-dur: .55s; }
+html[data-cc-arrive="zoom"] { --cc-from: scale(.9); --cc-ease: cubic-bezier(.2,1.2,.4,1); }
+html[data-cc-arrive="slide"] { --cc-from: translateX(40px); }
+html[data-cc-arrive="slide"] #cnr-root #cnr-content .cc-fig:nth-of-type(even) { --cc-from: translateX(-40px); }
+html[data-cc-arrive="blur"] { --cc-from: scale(1.03); --cc-blur: blur(10px); }
+html[data-cc-arrive="none"] #cnr-root #cnr-content .cc-fig.cc-pre { opacity: 1; transform: none; filter: none; }
+/* The swipe row eases to the height of the picture in view. */
+#cnr-root .cc-stack-row { transition: height .28s ease; }
+/* "Go to a picture" */
+#cnr-root #cnr-content .cc-fig.cc-ring .cc-scene { animation: cc-ring 1.4s ease-out 1; }
+@keyframes cc-ring { 0% { box-shadow: 0 0 0 0 transparent; } 25% { box-shadow: 0 0 0 4px var(--cx-accent, #6f9bff); } 100% { box-shadow: 0 0 0 0 transparent; } }
+#cnr-root #cnr-content .cc-fig.cc-pulse .cc-scene { animation: cc-found-pulse .9s cubic-bezier(.3,1.4,.5,1) 1; }
+@keyframes cc-found-pulse { 0% { transform: none; } 30% { transform: scale(1.035); box-shadow: 0 10px 40px color-mix(in srgb, var(--cx-accent, #6f9bff) 45%, transparent); } 100% { transform: none; box-shadow: none; } }
+@media (prefers-reduced-motion: reduce) { #cnr-root #cnr-content .cc-fig { transition: none !important; animation: none !important; } #cnr-root #cnr-content .cc-fig .cc-scene { animation: none !important; } #cnr-root #cnr-companion #cc-scroll, #cnr-root .cc-stack-row { transition: none; } }
+#cnr-root .cc-al-filter { display: flex; gap: 8px; }
+#cnr-root .cc-al-filter .cx-select { flex: 1 1 0; min-width: 0; padding-block: 6px; font-size: 13px; }
+#cnr-root .cc-align-svg { width: 100%; height: auto; overflow: visible; }
+#cnr-root .cc-al-label { fill: var(--cx-ink-2); font: 24px var(--cx-ui-font); }
+#cnr-root .cc-al-ch { fill: var(--cx-ink-2); font: 22px var(--cx-ui-font); }
+#cnr-root .cc-al-track { fill: color-mix(in srgb, var(--fg, #ccc) 10%, transparent); }
+#cnr-root .cc-al-track.is-away { fill: none; stroke: color-mix(in srgb, var(--fg, #ccc) 30%, transparent); stroke-width: 2; stroke-dasharray: 6 5; }
+#cnr-root .cc-al-scene { fill: color-mix(in srgb, var(--fg, #ccc) 22%, transparent); }
+#cnr-root .cc-al-scene.is-placed { fill: #5fcf91; }
+#cnr-root .cc-al-scene.is-sug { fill: color-mix(in srgb, #5fcf91 25%, transparent); stroke: #5fcf91; stroke-width: 2; }
+#cnr-root .cc-al-end { fill: repeating-linear-gradient(0deg, transparent, transparent); fill: color-mix(in srgb, #f2b35c 16%, transparent); }
+#cnr-root .cc-al-view { stroke: var(--cx-ink); stroke-width: 5; }
+#cnr-root .cc-al-link { stroke: #6f9bff; stroke-width: 3; opacity: .75; cursor: pointer; }
+#cnr-root .cc-al-link.is-mine { stroke: #f2b35c; stroke-width: 4; opacity: .95; }
+#cnr-root .cc-al-link:hover, #cnr-root .cc-al-pic:hover { stroke-width: 7; opacity: 1; }
+#cnr-root .cc-al-pic { stroke: #5fcf91; stroke-width: 2.6; stroke-dasharray: 8 6; opacity: .8; cursor: pointer; }
+#cnr-root .cc-al-pic.is-sug { opacity: .5; }
+#cnr-root .cc-al-dot { fill: #6f9bff; } #cnr-root .cc-al-dot.is-mine { fill: #f2b35c; }
+#cnr-root .cc-al-here { fill: var(--cx-accent); }
+#cnr-root .cc-al-legend span.link::before { background: #6f9bff; } #cnr-root .cc-al-legend span.mine::before { background: #f2b35c; }
+#cnr-root .cc-al-legend span.pic::before { background: #5fcf91; } #cnr-root .cc-al-legend span.here::before { background: var(--cx-accent); }
+#cnr-root #cnr-activity .cx-act-side { flex: none; }
+#cnr-root #cnr-activity .cx-act-tabs { align-items: center; }
+#cnr-root #cnr-activity .cx-act-tabs .cx-act-order { margin-left: auto; height: auto; min-height: 0; padding: 3px 10px; font-size: 12px; font-weight: 500; border: 0; border-bottom: 0; border-radius: 999px; background: var(--cx-panel-dense); color: var(--cx-ink-2); }
+#cnr-root #cnr-activity .cx-act { min-width: 0; }
+#cnr-root #cnr-activity .cx-act > *, #cnr-root #cnr-activity select { min-width: 0; max-width: 100%; }
+@media (max-width: 720px) { #cnr-root #cnr-activity { left: 0; right: 0; width: 100%; border-width: 1px 0 0; transform: translateY(103%); } #cnr-root #cnr-activity.open { transform: none; } }
+#cnr-root #cnr-activity .cx-act { display: flex; flex-direction: column; gap: 12px; }
+#cnr-root #cnr-activity .cx-act-top { display: flex; align-items: center; gap: 10px; }
+#cnr-root #cnr-activity .cx-act-chips { display: flex; flex-wrap: wrap; gap: 6px; flex: none; }
+#cnr-root #cnr-activity .cx-act-top .cx-act-chips { flex: 1; }
+#cnr-root #cnr-activity button.cx-act-chip { height: auto; min-height: 0; line-height: 1.5; cursor: pointer; }
+#cnr-root #cnr-activity .cx-act-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 12px; background: var(--cx-panel-dense); color: var(--cx-ink-2); border: 0; }
+#cnr-root #cnr-activity .cx-act-chip.is-live { color: var(--cx-ink); } #cnr-root #cnr-activity .cx-act-chip.is-live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #5fcf91; }
+#cnr-root #cnr-activity .cx-act-chip.is-warn { color: #f2b35c; } #cnr-root #cnr-activity .cx-act-chip.is-error { color: #ff8a80; }
+#cnr-root #cnr-activity .cx-act-chip.is-on { box-shadow: inset 0 0 0 1px var(--cx-accent); color: var(--cx-ink); }
+#cnr-root #cnr-activity .cx-act-tabs { display: flex; gap: 22px; border-bottom: 1px solid var(--cx-line); }
+#cnr-root #cnr-activity .cx-act-tabs button { padding: 8px 0; margin-bottom: -1px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--cx-ink-2); font-size: 14px; }
+#cnr-root #cnr-activity .cx-act-tabs button[aria-pressed="true"] { color: var(--cx-ink); border-bottom-color: var(--cx-accent); font-weight: 600; }
+#cnr-root #cnr-activity .cx-act-tasks { display: flex; flex-direction: column; }
+#cnr-root #cnr-activity .cx-act-task { display: flex; flex-direction: column; gap: 8px; padding: 14px 0; border-top: 1px solid var(--cx-line); }
+#cnr-root #cnr-activity .cx-act-task:first-child { border-top: 0; }
+#cnr-root #cnr-activity .cx-act-task.has-steps { background: var(--cx-panel-dense); border-radius: 14px; padding: 14px; border-top: 0; margin-bottom: 6px; }
+#cnr-root #cnr-activity .cx-act-task.is-done { opacity: .7; }
+#cnr-root #cnr-activity .cx-act-head { display: flex; align-items: center; gap: 10px; }
+#cnr-root #cnr-activity .cx-act-head .cx-book-words { flex: 1; min-width: 0; }
+#cnr-root #cnr-activity .cx-act-head strong { font-size: 14px; }
+#cnr-root #cnr-activity .cx-act-icon { flex: none; width: 34px; height: 34px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font: 700 12px/1 var(--cx-ui-font); background: var(--cx-panel-dense); color: var(--cx-ink-2); }
+#cnr-root #cnr-activity .is-comic .cx-act-icon { color: #5fcf91; background: color-mix(in srgb, #5fcf91 16%, transparent); }
+#cnr-root #cnr-activity .is-voice .cx-act-icon { color: #6f9bff; background: color-mix(in srgb, #6f9bff 16%, transparent); }
+#cnr-root #cnr-activity .is-download .cx-act-icon { color: #b48cf0; background: color-mix(in srgb, #b48cf0 16%, transparent); }
+#cnr-root #cnr-activity .is-ai .cx-act-icon { color: #d9a441; background: color-mix(in srgb, #d9a441 16%, transparent); }
+#cnr-root #cnr-activity .is-paused .cx-act-icon { color: #ff8a80; background: color-mix(in srgb, #ff8a80 14%, transparent); }
+#cnr-root #cnr-activity .cx-act-status { flex: none; font-size: 12px; color: var(--cx-accent); }
+#cnr-root #cnr-activity .is-paused .cx-act-status { color: #f2b35c; } #cnr-root #cnr-activity .is-done .cx-act-status { color: #5fcf91; } #cnr-root #cnr-activity .is-quiet .cx-act-status { color: var(--cx-ink-2); }
+#cnr-root #cnr-activity .cx-act-detail { display: flex; gap: 10px; font-size: 12.5px; color: var(--cx-ink-2); }
+#cnr-root #cnr-activity .cx-act-detail > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#cnr-root #cnr-activity .is-paused .cx-act-detail { color: #f2b35c; }
+#cnr-root #cnr-activity .cx-act-count { flex: none; font-variant-numeric: tabular-nums; }
+#cnr-root #cnr-activity .cx-act-steps { display: flex; flex-direction: column; gap: 8px; padding: 4px 0 2px; }
+#cnr-root #cnr-activity .cx-act-step { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 10px; align-items: center; font-size: 13px; }
+#cnr-root #cnr-activity .cx-act-step i { width: 13px; height: 13px; border-radius: 50%; box-sizing: border-box; background: var(--cx-line); }
+#cnr-root #cnr-activity .cx-act-step.is-done i { background: #5fcf91; }
+#cnr-root #cnr-activity .cx-act-step.is-running i { background: none; border: 2px solid var(--cx-accent); border-right-color: transparent; animation: cx-act-spin .9s linear infinite; }
+#cnr-root #cnr-activity .cx-act-step.is-waiting span { color: var(--cx-ink-2); }
+#cnr-root #cnr-activity .cx-act-step small { color: var(--cx-ink-2); font-size: 12px; }
+@keyframes cx-act-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { #cnr-root #cnr-activity .cx-act-step.is-running i { animation: none; } }
+#cnr-root #cnr-activity .cx-act-meta { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--cx-ink-2); }
+#cnr-root #cnr-activity .cx-act-meta > span:first-child { flex: 1; }
+#cnr-root #cnr-activity .cx-act-btns { display: flex; gap: 6px; }
+#cnr-root #cnr-activity .cx-act-stop { color: #ff8a80; }
+#cnr-root #cnr-activity .cx-act-sub { margin-top: 14px; font-size: 12px; color: var(--cx-ink-2); }
+#cnr-root #cnr-activity .cx-act-foot { display: flex; justify-content: flex-end; padding-top: 8px; }
+#cnr-root #cnr-activity .cx-act-empty { margin: 8px 0; color: var(--cx-ink-2); font-size: 13px; }
+#cnr-root #cnr-activity .cx-act-bar { display: flex; gap: 8px; align-items: center; }
+#cnr-root #cnr-activity .cx-act-bar .cx-select { flex: 1; min-width: 0; }
+#cnr-root #cnr-activity .cx-act-mode { display: inline-flex; padding: 3px; gap: 2px; border-radius: 10px; background: var(--cx-panel-dense); }
+#cnr-root #cnr-activity .cx-act-mode button { padding: 5px 12px; border-radius: 8px; border: 0; background: none; color: var(--cx-ink-2); font-size: 12.5px; }
+#cnr-root #cnr-activity .cx-act-mode button[aria-pressed="true"] { background: var(--cx-raised, rgba(255,255,255,.12)); color: var(--cx-ink); }
+#cnr-root #cnr-activity .cx-act-log { display: flex; flex-direction: column; }
+#cnr-root #cnr-activity .cx-act-line { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 10px; padding: 9px 0; border-top: 1px solid var(--cx-line); font-size: 13px; }
+#cnr-root #cnr-activity .cx-act-line:first-child { border-top: 0; }
+#cnr-root #cnr-activity .cx-act-mark { width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: #5fcf91; }
+#cnr-root #cnr-activity .cx-act-line.is-warn .cx-act-mark { background: #f2b35c; border-radius: 1px; transform: rotate(45deg); }
+#cnr-root #cnr-activity .cx-act-line.is-error .cx-act-mark { background: #ff8a80; border-radius: 1px; }
+#cnr-root #cnr-activity .cx-act-line.is-debug .cx-act-mark { background: var(--cx-line); }
+#cnr-root #cnr-activity .cx-act-words { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+#cnr-root #cnr-activity .cx-act-line.is-error .cx-act-words > span { color: #ff8a80; }
+#cnr-root #cnr-activity .cx-act-group { font-size: 11.5px; color: var(--cx-ink-2); }
+#cnr-root #cnr-activity .cx-act-t { color: var(--cx-ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+#cnr-root #cnr-activity .cx-act-log.is-dev { padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, #000 40%, transparent); font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+#cnr-root #cnr-activity .cx-act-log.is-dev .cx-act-line { display: block; padding: 2px 0; border: 0; font: inherit; }
+#cnr-root #cnr-activity .cx-act-log.is-dev .cx-act-line > * { margin-right: 8px; }
+#cnr-root #cnr-activity .cx-act-lv { font-weight: 600; color: #5fcf91; }
+#cnr-root #cnr-activity .is-warn .cx-act-lv { color: #f2b35c; } #cnr-root #cnr-activity .is-error .cx-act-lv { color: #ff8a80; } #cnr-root #cnr-activity .is-debug .cx-act-lv { color: var(--cx-ink-2); }
+#cnr-root #cnr-activity .cx-act-code { color: var(--cx-ink); }
+#cnr-root #cnr-activity .cx-act-data { color: var(--cx-ink-2); overflow-wrap: anywhere; }
+#cnr-root #cnr-activity .cx-act-note { margin: 0; font-size: 12px; color: var(--cx-ink-2); }
+#cnr-root #cnr-activity .cx-act-services { display: flex; flex-direction: column; }
+#cnr-root #cnr-activity .cx-act-svc { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 12px 0; border-top: 1px solid var(--cx-line); }
+#cnr-root #cnr-activity .cx-act-svc:first-child { border-top: 0; }
+#cnr-root #cnr-activity .cx-act-svc > i { width: 10px; height: 10px; border-radius: 50%; background: var(--cx-line); }
+#cnr-root #cnr-activity .cx-act-svc.is-ok > i { background: #5fcf91; } #cnr-root #cnr-activity .cx-act-svc.is-warn > i { background: #f2b35c; } #cnr-root #cnr-activity .cx-act-svc.is-off > i { background: #ff8a80; }
+#cnr-root .cc-ov-lanes .cx-dl-cells i.nomatch { background: color-mix(in srgb, #f2b35c 38%, transparent); }
+#cnr-root .cc-ov-legend span.nomatch::before { background: color-mix(in srgb, #f2b35c 38%, transparent); }
+#cnr-root .cc-comic-list .cc-comic-rows { display: flex; flex-direction: column; border: 1px solid var(--cx-line); border-radius: 12px; overflow: hidden; }
+#cnr-root .cc-comic-list .cc-comic-row { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto; gap: 10px; align-items: center; padding: 7px 12px; border-top: 1px solid var(--cx-line); font-size: 13px; color: var(--cx-ink); cursor: pointer; }
+#cnr-root .cc-comic-list .cc-comic-row:first-child { border-top: 0; }
+#cnr-root .cc-comic-list .cc-comic-row input[type=checkbox] { appearance: auto; -webkit-appearance: checkbox; display: inline-block; position: static; opacity: 1; width: 16px; height: 16px; margin: 0; accent-color: var(--cx-accent); }
+#cnr-root .cc-comic-list .cc-comic-row.is-here { background: color-mix(in srgb, var(--cx-accent) 14%, transparent); }
+#cnr-root .cc-comic-list .cc-comic-row.is-skipped .cc-comic-t { opacity: .5; text-decoration: line-through; }
+#cnr-root .cc-comic-list .cc-comic-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#cnr-root .cc-comic-list .cc-comic-s { color: var(--cx-ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+#cnr-root .cc-comic-dots { display: inline-flex; gap: 4px; }
+#cnr-root .cc-comic-dots i { width: 9px; height: 9px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--cx-ink) 30%, transparent); }
+#cnr-root .cc-comic-dots i.dl.on { background: #b48cf0; box-shadow: none; }
+#cnr-root .cc-comic-dots i.read.on { background: #d9a441; box-shadow: none; }
+#cnr-root .cc-comic-dots i.match.on { background: #5fcf91; box-shadow: none; }
+#cnr-root .cc-comic-dots i.match.none { background: color-mix(in srgb, #f2b35c 50%, transparent); box-shadow: none; }
+#cnr-root .cc-ov-skip { padding: 2px 9px; border-radius: 999px; font-size: 12px; color: var(--cx-ink-2); background: none; border: 1px solid var(--cx-line); }
+
+#cnr-root .cc-comic-card .cc-comic-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+#cnr-root .cc-comic-card .cc-comic-actions .cx-input { flex: 1 1 220px; min-width: 0; }
+#cnr-root .cc-comic-card .cc-comic-actions .cx-select { flex: 0 0 76px; width: 76px; }
+
+#cnr-root .cc-comic-card .cc-comic-found { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px solid var(--cx-line); }
+#cnr-root .cc-comic-card .cc-comic-found span { flex: 1; } #cnr-root .cc-comic-card .cc-comic-found small { color: var(--cx-ink-2); }
+#cnr-root #cnr-companion .cc-ov-list { display: flex; flex-direction: column; border-radius: 12px; overflow: hidden; border: 1px solid var(--cx-line); }
+#cnr-root #cnr-companion .cc-ov-row.is-skipped > span { opacity: .5; }
+#cnr-root #cnr-companion .cc-ov-skip { padding: 2px 9px; border-radius: 999px; font-size: 12px; color: var(--cx-ink-2); background: none; border: 1px solid var(--cx-line); align-self: center; }
+#cnr-root #cnr-companion .cc-ov-skip:hover { color: var(--cx-ink); background: var(--cx-hover); }
+#cnr-root #cnr-companion .cc-ov-row { cursor: pointer; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.3fr) auto auto; gap: 10px; align-items: baseline; padding: 8px 12px; text-align: left; font: 13px/1.4 var(--cx-ui-font); color: var(--cx-ink); border-top: 1px solid var(--cx-line); background: none; }
+#cnr-root #cnr-companion .cc-ov-row:first-child { border-top: 0; }
+#cnr-root #cnr-companion .cc-ov-row:hover { background: var(--cx-hover); }
+#cnr-root #cnr-companion .cc-ov-row.is-here { background: color-mix(in srgb, var(--cx-accent) 14%, transparent); }
+#cnr-root #cnr-companion .cc-ov-row > span { text-align: left; justify-self: stretch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#cnr-root #cnr-companion .cc-ov-w { color: #5fcf91; }
+#cnr-root #cnr-companion .cc-ov-w.is-none { color: var(--cx-ink-2); }
+#cnr-root #cnr-companion .cc-ov-n { text-align: right !important; color: var(--cx-ink-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+#cnr-root #cnr-companion[data-focus="1"] > .cx-drawer-header, #cnr-root #cnr-companion[data-focus="1"] > .cc-tabs, #cnr-root #cnr-companion[data-focus="1"] > #cc-activity, #cnr-root #cnr-companion[data-focus="1"] > #cc-searchbar, #cnr-root #cnr-companion[data-focus="1"] > #cc-pickbar, #cnr-root #cnr-companion[data-focus="1"] > #cc-top, #cnr-root #cnr-companion[data-focus="1"] > #cc-status, #cnr-root #cnr-companion[data-focus="1"] > #cc-dock { display: none !important; }
+#cnr-root #cnr-companion #cc-focuspill { display: none; }
+#cnr-root #cnr-companion[data-focus="1"] #cc-focuspill { display: flex; position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); gap: 2px; padding: 4px; border-radius: 999px; background: var(--cx-panel, #1d2027); border: 1px solid var(--cx-line); box-shadow: 0 4px 18px #0008; z-index: 5; }
+#cnr-root #cnr-companion[data-nocomic="1"] #cc-dock { display: none; }
+#cc-pickpill { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 2147483000; display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 16px; border-radius: 999px; background: var(--cx-panel, #1d1f25); color: var(--cx-text, #e6e2d8); border: 1px solid var(--cx-accent, #8b7bff); box-shadow: 0 4px 18px #0006; font-size: 14px; }
+html.cc-picking #cnr-content .cnr-paragraph:hover .cnr-sentence { outline: 2px dashed var(--cx-accent, #8b7bff); outline-offset: 2px; background: color-mix(in srgb, var(--cx-accent, #8b7bff) 16%, transparent); }
+/* Where the text sits while panels are open comes from the shared --cnr-pl / --cnr-pr (see .cnr-pushed in the main styles). */
+html.cnr-comp-left #cnr-root #cnr-companion { right: auto; left: 0; border-left: 0; border-right: 1px solid var(--cx-line); }
+html.cnr-comp-left #cnr-root #cnr-companion #cc-handle { left: auto; right: -5px; }
+html.cnr-comp.cnr-comp-left #cnr-root #cc-ask { right: 16px; }
+html.cnr-comp #cnr-root #cc-ask { right: calc(var(--cnr-comp-w) + 16px); }
+html.cnr-comp.cnr-comp-left #cc-waitpill { left: calc(var(--cnr-comp-w) + (100vw - var(--cnr-comp-w)) / 2); }
+/* The panel as designed: the comic is the title, tabs underlined, everyday actions in a bar at the bottom. */
+#cnr-root #cnr-companion .cc-header { display: flex; align-items: center; gap: 4px; }
+#cnr-root #cnr-companion .cc-title { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; }
+#cnr-root #cnr-companion .cc-title select.cx-select { appearance: none; -webkit-appearance: none; background: transparent; border: 0; box-shadow: none; padding: 6px 24px 6px 6px; font: 600 16px/1.3 var(--cx-ui-font); color: var(--cx-ink); text-overflow: ellipsis; cursor: pointer; border-radius: 8px; width: 100%; }
+#cnr-root #cnr-companion .cc-title select.cx-select:hover, #cnr-root #cnr-companion .cc-title select.cx-select:focus-visible { background: var(--cx-hover); }
+#cnr-root #cnr-companion .cc-title::after { content: "▾"; position: absolute; right: 8px; pointer-events: none; color: var(--cx-ink-2); font-size: 12px; }
+#cnr-root #cnr-companion .cc-pickrow { gap: 6px; }
+#cnr-root #cnr-companion .cc-pickrow #cc-chapter { flex: 1 1 auto; min-width: 0; }
+#cnr-root #cnr-companion #cc-dock { position: relative; flex: none; margin: 0 -12px; padding: 10px 12px calc(12px + env(safe-area-inset-bottom)); border-top: 1px solid var(--cx-line); background: var(--cx-surface); display: flex; flex-direction: column; gap: 8px; z-index: 3; }
+#cnr-root #cnr-companion[data-fold="1"] #cc-dock .cc-modes { display: none; }
+#cnr-root #cnr-companion .cc-bar { display: flex; gap: 6px; align-items: stretch; }
+#cnr-root #cnr-companion .cc-bar > .cc-group { flex: 1; min-width: 0; }
+#cnr-root #cnr-companion .cc-bar .cc-row { flex-wrap: wrap; }
+#cnr-root #cnr-companion .cc-bar .cx-btn { min-height: 44px; padding: 6px 12px; font-size: 13.5px; border-radius: 12px; }
+#cnr-root #cnr-companion .cc-bar .cc-row > .cx-btn.cx-primary { flex: 2 1 auto; }
+#cnr-root #cnr-companion .cc-bar .cc-row > .cx-btn.cx-chip:last-child:not(:first-child) { flex: 1 1 auto; }
+#cnr-root #cnr-companion #cc-morebtn { flex: none; min-width: 44px; padding: 0 10px; font-size: 18px; line-height: 1; }
+#cnr-root #cnr-companion #cc-dock .cc-modes button { min-height: 36px; }
+#cnr-root #cnr-companion .cc-sheet { position: absolute; left: 8px; right: 8px; bottom: 100%; margin-bottom: 6px; max-height: min(60vh, 520px); overflow: auto; border-radius: 16px; border: 1px solid var(--cx-line); background: var(--cx-surface); box-shadow: var(--cx-shadow); padding: 4px 0 8px; z-index: 6; }
+#cnr-root #cnr-companion .cc-sheet:not([open]) { display: none; }
+#cnr-root #cnr-companion .cc-sheet > summary { display: none; }
+#cnr-root #cnr-companion .cc-sheetgroup { gap: 0; }
+#cnr-root #cnr-companion .cc-sheet-h { padding: 12px 16px 2px; font: 600 12.5px/1.3 var(--cx-ui-font); color: var(--cx-ink-2); }
+#cnr-root #cnr-companion .cc-sheet .cx-btn { display: block; width: 100%; flex: none; text-align: left; border: 0; border-radius: 0; background: none; padding: 9px 16px; min-height: 48px; font-size: 14px; font-weight: 500; white-space: normal; }
+#cnr-root #cnr-companion .cc-sheet .cx-btn:hover:not(:disabled) { background: var(--cx-hover); }
+#cnr-root #cnr-companion .cc-sheet .cx-btn::after { content: attr(title); display: block; margin-top: 2px; font-size: 12.5px; font-weight: 400; line-height: 1.4; color: var(--cx-ink-2); }
+#cnr-root #cnr-companion .cc-sheet .cx-btn[aria-pressed="true"] { color: var(--cx-accent); }
+#cnr-root #cnr-companion #cc-back { bottom: calc(var(--cc-dock-h, 110px) + 12px); }
+/* No comic yet: a choice of cards, not an error. */
+#cnr-root #cnr-companion #cc-empty { display: flex; flex-direction: column; gap: 10px; padding: 8px 0; margin: 8px 0 0; border: 0; background: none; overflow: auto; flex: 1 1 auto; min-height: 0; }
+#cnr-root #cnr-companion #cc-empty h3 { margin: 6px 0 0; font: 600 20px/1.25 var(--cx-ui-font); }
+#cnr-root #cnr-companion #cc-empty p { margin: 0; font-size: 14px; color: var(--cx-ink-2); }
+#cnr-root #cnr-companion #cc-empty-list { display: flex; flex-direction: column; gap: 8px; }
+#cnr-root #cnr-companion .cc-empty-card { display: flex; align-items: center; gap: 12px; padding: 14px; border-radius: 14px; background: var(--cx-panel-dense); }
+#cnr-root #cnr-companion .cc-empty-card > div:first-child { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+#cnr-root #cnr-companion .cc-empty-card strong { font-size: 15px; overflow-wrap: anywhere; }
+#cnr-root #cnr-companion .cc-empty-tag { font: 600 12px/1.3 var(--cx-ui-font); color: var(--cx-accent); }
+#cnr-root #cnr-companion .cc-empty-meta { font-size: 12.5px; color: var(--cx-ink-2); }
+#cnr-root #cnr-companion #cc-empty-q { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--cx-line); background: var(--cx-field, var(--cx-hover)); color: var(--cx-ink); min-height: 44px; }
+#cnr-root #cnr-companion #cc-empty-sender { margin-top: 6px; padding: 14px 16px; border-radius: 14px; border: 1px dashed var(--cx-line); display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+#cnr-root #cnr-companion #cc-empty-sender p { font-size: 13px; }
+/* Shared with Downloads, Bilibili sync and Bookmarks: same tabs, header, surface and scrollbar. */
+#cnr-root #cnr-companion { background: var(--cx-panel-dense); -webkit-backdrop-filter: var(--cx-blur); backdrop-filter: var(--cx-blur); }
+/* The same scrollbar as Settings and Bilibili sync: thin, accent tint, no track. */
+#cnr-root #cnr-companion, #cnr-root #cnr-companion *:not(#none) { scrollbar-width: auto; scrollbar-gutter: auto; }
+#cnr-root #cnr-companion *::-webkit-scrollbar { display: block; width: 10px; height: 0; background: transparent; }
+#cnr-root #cnr-companion *::-webkit-scrollbar-track { background: transparent; }
+#cnr-root #cnr-companion *::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 5px; background-clip: padding-box; background-color: var(--cx-scroll); }
+@supports not selector(::-webkit-scrollbar) { #cnr-root #cnr-companion, #cnr-root #cnr-companion * { scrollbar-width: thin; scrollbar-color: var(--cx-scroll) transparent; } }
+/* Busy: the spinning ring used everywhere else instead of a pulsing dot. */
+#cnr-root #cnr-companion #cc-activity::before { width: 16px; height: 16px; background: none; border: 2px solid color-mix(in srgb, var(--cx-ink) 18%, transparent); border-top-color: var(--cx-accent); animation: cx-spin .8s linear infinite; }
+#cnr-root #cnr-companion .cc-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex: none; gap: 0; padding: 0; margin: 0 0 2px; border-bottom: 1px solid var(--cx-line); }
+#cnr-root #cnr-companion .cc-title select.cx-select { font: 600 19px/1.3 var(--cx-ui-font); }
+#cnr-root #cnr-companion[data-nocomic="1"] .cc-tabs { display: none; }
+#cnr-root #cnr-companion #cc-dock { margin: 0; padding: 4px 0 8px; border: 0; border-bottom: 1px solid var(--cx-line); background: none; flex-direction: column-reverse; }
+#cnr-root #cnr-companion #cc-dock .cc-modes { align-self: flex-start; width: auto; padding: 2px; gap: 2px; border-radius: 10px; }
+#cnr-root #cnr-companion #cc-dock .cc-modes button { flex: none; min-height: 28px; height: 28px; padding: 0 12px; font-size: 12.5px; border-radius: 8px; }
+#cnr-root #cnr-companion .cc-sheet { top: 100%; bottom: auto; margin: 6px 0 0; left: 0; right: 0; }
+#cnr-root #cnr-companion #cc-back { bottom: 14px; }
+#cnr-root #cnr-companion[data-focus="1"] #cc-back { display: none; }
+#cnr-root #cnr-companion #cc-follow2[data-away="true"] { background: var(--cx-accent); color: var(--cx-on-accent, #fff); }
+/* The actions are small rounded buttons, like the chips of the other panels. */
+#cnr-root #cnr-companion .cc-bar { flex-wrap: wrap; gap: 6px; align-items: center; }
+#cnr-root #cnr-companion .cc-bar > .cc-group { flex: 0 1 auto; }
+#cnr-root #cnr-companion .cc-bar .cc-row { flex-wrap: wrap; gap: 6px; }
+#cnr-root #cnr-companion .cc-bar .cx-btn, #cnr-root #cnr-companion .cc-bar .cc-row > .cx-btn.cx-primary, #cnr-root #cnr-companion .cc-bar .cc-row > .cx-btn.cx-chip:last-child:not(:first-child) { flex: none; min-height: 34px; height: 34px; padding: 0 14px; border-radius: 999px; font-size: 13px; line-height: 1; white-space: nowrap; }
+#cnr-root #cnr-companion #cc-morebtn { min-width: 34px; width: 34px; padding: 0; }
+#cnr-root #cnr-companion #cc-dock .cc-modes { margin-top: 0; }
+/* The header tools are plain icons, as in the player bar; only close keeps its circle, like the other panels. */
+#cnr-root #cnr-companion .cc-tools .cx-iconbtn:not(#cc-close) { background: none; box-shadow: none; }
+#cnr-root #cnr-companion .cc-tools .cx-iconbtn:not(#cc-close):hover { background: var(--cx-hover); }
+#cnr-root #cnr-companion .cc-tools .cx-iconbtn.cx-on { background: color-mix(in srgb, var(--cx-accent) 18%, transparent); color: var(--cx-accent); }
+/* One surface for every card: the card tint of the other panels, not a lighter grey. */
+#cnr-root #cnr-companion .cc-card, #cnr-root #cnr-companion .cc-ov-card, #cnr-root #cnr-companion .cc-empty-card { background: var(--cx-card); border: 1px solid var(--cx-line); }
+#cnr-root #cnr-companion .cc-line, #cnr-root #cnr-companion .cc-chip, #cnr-root #cnr-companion #cc-activity { background: color-mix(in srgb, var(--cx-ink) 6%, transparent); }
+
+/* The header, tabs and actions as drawn: title as a chip, tabs with the placement toggle on the same row, actions as soft tiles. */
+#cnr-root #cnr-companion .cc-title select.cx-select { background: var(--cx-card); border: 1px solid var(--cx-line); border-radius: 12px; padding: 10px 30px 10px 14px; font: 500 19px/1.25 var(--cx-ui-font); }
+#cnr-root #cnr-companion .cc-title { flex: 0 1 auto; max-width: 60%; }
+#cnr-root #cnr-companion .cc-header { justify-content: space-between; }
+#cnr-root #cnr-companion .cc-title::after { right: 12px; }
+#cnr-root #cnr-companion .cc-tabs { display: flex; flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 4px; overflow: visible; }
+#cnr-root #cnr-companion .cc-tabs > button { flex: none; flex-direction: row; gap: 8px; padding: 10px 14px 9px; font-size: 14.5px; }
+#cnr-root #cnr-companion .cc-tabs > button { border-bottom: 2px solid transparent; margin-bottom: -1px; }
+#cnr-root #cnr-companion .cc-tabs > button[data-active="true"] { border-bottom-color: var(--cx-accent); color: var(--cx-accent); }
+#cnr-root #cnr-companion .cc-tabs > .cc-modes { margin-left: auto; align-self: center; width: auto; padding: 2px; gap: 2px; border-radius: 999px; background: none; box-shadow: none; }
+#cnr-root #cnr-companion .cc-tabs > .cc-modes button { flex: none; height: 30px; min-height: 30px; padding: 0 14px; border-radius: 999px; font-size: 13.5px; color: var(--cx-ink-2); }
+#cnr-root #cnr-companion .cc-tabs > .cc-modes button[aria-pressed="true"] { background: var(--cx-card); color: var(--cx-ink); box-shadow: none; }
+#cnr-root #cnr-companion[data-nocomic="1"] .cc-tabs > .cc-modes { display: none; }
+#cnr-root #cnr-companion #cc-dock { flex-direction: column; padding: 10px 0 12px; }
+#cnr-root #cnr-companion .cc-bar .cx-btn, #cnr-root #cnr-companion .cc-bar .cc-row > .cx-btn.cx-primary, #cnr-root #cnr-companion .cc-bar .cc-row > .cx-btn.cx-chip:last-child:not(:first-child) { display: inline-flex; align-items: center; gap: 8px; height: 40px; min-height: 40px; padding: 0 16px; border-radius: 12px; border: 0; background: color-mix(in srgb, var(--cx-ink) 7%, transparent); color: var(--cx-ink); font-size: 14.5px; font-weight: 500; }
+#cnr-root #cnr-companion .cc-bar .cx-btn.cx-primary { background: color-mix(in srgb, var(--cx-accent) 26%, transparent); color: var(--cx-ink); }
+#cnr-root #cnr-companion .cc-bar .cx-btn.cx-primary .cx-icon { color: var(--cx-accent); }
+#cnr-root #cnr-companion .cc-bar .cx-btn .cx-icon { width: 17px; height: 17px; flex: none; }
+#cnr-root #cnr-companion .cc-bar .cx-btn[aria-pressed="true"] .cx-icon { color: var(--cx-accent); }
+#cnr-root #cnr-companion .cc-bar { justify-content: space-between; }
+#cnr-root #cnr-companion #cc-morebtn { width: 40px; min-width: 40px; height: 40px; padding: 0; justify-content: center; border-radius: 50%; background: none; box-shadow: inset 0 0 0 1px var(--cx-line); }
+
+/* Title smaller and level with the rest; the header keeps only Close. Chapter strip sits at the bottom. */
+#cnr-root #cnr-companion .cc-header { padding-top: 4px; }
+#cnr-root #cnr-companion .cc-title select.cx-select { font: 500 16px/1.25 var(--cx-ui-font); padding: 7px 28px 7px 12px; border-radius: 10px; }
+#cnr-root #cnr-companion .cc-title::after { right: 11px; font-size: 11px; }
+#cnr-root #cnr-companion #cc-foot { flex: none; padding: 8px 0 12px; border-top: 1px solid var(--cx-line); }
+#cnr-root #cnr-companion[data-focus="1"] > #cc-foot, #cnr-root #cnr-companion[data-nocomic="1"] > #cc-foot { display: none !important; }
+#cnr-root #cnr-companion #cc-back { bottom: calc(var(--cc-foot-h, 56px) + 14px); }
+/* The working message drops down into the panel, in the flow, like the novel's status line: the content below makes room for it. */
+#cnr-root #cnr-companion #cc-activity { position: static; flex: none; margin: 0; padding: 10px 14px; border-radius: 14px; gap: 12px; background: var(--cx-panel-dense); border: 1px solid var(--cx-line); box-shadow: none; pointer-events: none; transform-origin: top; animation: cc-drop .26s ease-out; }
+#cnr-root #cnr-companion #cc-activity[hidden] { display: none; }
+@keyframes cc-drop { from { opacity: 0; transform: translateY(-12px) scaleY(.6); max-height: 0; padding-block: 0; } to { opacity: 1; transform: none; max-height: 80px; } }
+@media (prefers-reduced-motion: reduce) { #cnr-root #cnr-companion #cc-activity { animation: none; } }
+#cnr-root #cnr-companion #cc-search-btn { flex: none; width: 40px; height: 40px; padding: 0; justify-content: center; border-radius: 50%; background: none; box-shadow: inset 0 0 0 1px var(--cx-line); }
+#cnr-root #cnr-companion #cc-search-btn.cx-on { background: var(--cx-active); }
+#cnr-root #cnr-companion #cc-search-btn[hidden] { display: none; }
+#cnr-root #cnr-companion #cc-bar { gap: 8px; }
+#cnr-root #cnr-companion .cc-cluster { display: inline-flex; align-items: center; gap: 4px; padding: 4px; margin-left: auto; border-radius: 999px; background: var(--cx-card, var(--cx-hover)); }
+#cnr-root #cnr-companion .cc-cluster #cc-search-btn, #cnr-root #cnr-companion .cc-cluster #cc-morebtn { width: 34px; min-width: 34px; height: 34px; padding: 0; border-radius: 50%; background: none; box-shadow: none; justify-content: center; }
+#cnr-root #cnr-companion .cc-cluster :is(#cc-search-btn, #cc-morebtn):hover { background: var(--cx-hover); }
+#cnr-root #cnr-companion .cc-cluster #cc-search-btn.cx-on, #cnr-root #cnr-companion .cc-cluster #cc-morebtn[aria-expanded="true"] { background: var(--cx-active); color: var(--cx-accent); }
+#cnr-root #cnr-companion .cc-bar > .cc-end { display: flex; flex: none; align-items: center; gap: 8px; margin-left: auto; }
+#cnr-root #cnr-companion .cx-select-row { flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 8px; }
+#cnr-root #cnr-companion .cx-select-row > .cx-select { width: 100%; min-width: 0; flex: none; }
+html[data-cc-layout="beside"] #cnr-root #cnr-content .cc-place.cc-solo { float: none; clear: both; width: auto; margin: 1.2em auto; }
+#cnr-root #cnr-content .cc-pair { display: flex; gap: 14px; align-items: flex-start; justify-content: center; clear: both; margin: 1.2em 0; }
+html[data-cc-layout="beside"] #cnr-root #cnr-content .cc-pair > .cc-place.cc-solo { flex: 1 1 0; min-width: 0; width: auto; margin: 0; }
+/* A side picked by hand (top or bottom of the columns) wins over the shape's own preference, for the shapes that float. */
+html[data-cc-layout="beside"] #cnr-root[data-orientation="vertical"] #cnr-content .cc-place.cc-fixed-side:is([data-cc-shape="landscape"], [data-cc-shape="panoramic"], [data-cc-shape="square"]).cc-side-left { float: inline-start; }
+html[data-cc-layout="beside"] #cnr-root[data-orientation="vertical"] #cnr-content .cc-place.cc-fixed-side:is([data-cc-shape="landscape"], [data-cc-shape="panoramic"], [data-cc-shape="square"]).cc-side-right { float: inline-end; }
+@keyframes cc-in-right { from { transform: translateX(103%); } to { transform: none; } }
+@keyframes cc-in-left { from { transform: translateX(-103%); } to { transform: none; } }
+#cnr-root #cnr-companion.cc-enter { animation: cc-in-right .22s ease; }
+#cnr-root #cnr-companion.cc-leave { animation: cc-in-right .22s ease reverse forwards; pointer-events: none; }
+html.cnr-comp-left #cnr-root #cnr-companion.cc-enter { animation-name: cc-in-left; }
+html.cnr-comp-left #cnr-root #cnr-companion.cc-leave { animation-name: cc-in-left; }
+@media (prefers-reduced-motion: reduce) { #cnr-root #cnr-companion.cc-enter, #cnr-root #cnr-companion.cc-leave { animation: none; } }
+@media (max-width: 760px) { #cnr-root #cnr-companion { width: 100vw; } }`;
+        document.head.append(style);
+        window.addEventListener("resize", () => { if (comp.box) compSize(); });
+        compPickEvents();
+        compApplyPicVars();
+        comp.timer = setInterval(() => {
+            if (Date.now() - (comicDl.tickAt || 0) > 5000) { comicDl.tickAt = Date.now(); comicAheadTick(); }
+            // The Info page and the Comic tab in Downloads stay current while they are open.
+            if ((comp.box && comp.overview) && Date.now() - (comp.listAt || 0) > 5000) { comp.listAt = Date.now(); compRefreshList().then(() => comp.box && compRender()); }
+            if (downloads.tab === "comic" && st.root?.querySelector("#cnr-downloads.open") && Date.now() - (comicDl.viewAt || 0) > 5000) { comicDl.viewAt = Date.now(); downloadsRefresh(); }
+            const open = st.active && !!st.root;
+            if (comp.box && !open) return compUnmount();
+            if (!comp.box && open && compState().on) { compMount(); return; }
+            if (comp.box || (open && compPicsOn())) compMarks(); else if (comp.marks) compUnmark();
+            if (comp.box && compMode() === "inline" && Date.now() - (comp.syncAt || 0) > 2000) { comp.syncAt = Date.now(); compSyncToReading(); }
+            if (comp.box) compGuessTick();
+            compPicsTick();
+            compPrefetchTick();
+            if (comp.box && Date.now() - (comp.aheadAt || 0) > 2500) { comp.aheadAt = Date.now(); compLoadAhead(); }
+            if (comp.box && Date.now() - (comp.huntAt || 0) > 3000) { comp.huntAt = Date.now(); compMoveOn(); compMatchAheadTick(); }
+            if (Date.now() - (comp.waitAt || 0) > 900) { comp.waitAt = Date.now(); compWaitTick(); }
+            if (comp.box && comp.meta && !comp.drag) compFollow(false);
+        }, 400);
+    }
+
+    // =====================================
+    // Companion pictures, inside the text
+    // =====================================
+    // A comic chapter is cut into scenes (at the blank gutters between panels). Each scene is placed after one paragraph of the
+    // novel and shows there, as a picture of its own. Nothing is assumed between two scenes: paragraphs the comic skipped have
+    // no picture, and scenes may come in any order. Placements are saved with the book, scenes are saved with the comic.
+    // The text the pictures contain (read by ocr_chapter.py) can be searched, from the panel, the reader's search and Ctrl+K.
+
+    const PICS_KEY = "cnr-companion-pics-v1", CUTS_KEY = "cnr-companion-cuts-v1", TITLES_KEY = "cnr-companion-titles-v1";
+    const compPicsAll = () => { try { return JSON.parse(GM_getValue(PICS_KEY, "{}")) || {}; } catch { return {}; } };
+    const compPlaced = (set = comp.set) => (compPicsAll()[navBook]?.[set] || []);
+    function compSetPlaced(list, set = comp.set) {
+        const all = compPicsAll();
+        all[navBook] = { ...(all[navBook] || {}), [set]: list };
+        GM_setValue(PICS_KEY, JSON.stringify(all));
+        comp.figSig = "";
+    }
+    const compSame = (p, q) => p.chapter === q.chapter && Math.abs(p.y0 - q.y0) < 1e-4 && Math.abs(p.y1 - q.y1) < 1e-4;
+    const compCutsAll = () => { try { return JSON.parse(GM_getValue(CUTS_KEY, "{}")) || {}; } catch { return {}; } };
+    const compMode = () => (cfg.companionMode === "inline" ? "inline" : "follow");
+    const compPicsOn = () => cfg.companionPics !== false;
+    // Only the comic being used shows in the text; the others keep their places for when you switch back.
+    const compActiveSet = () => comp.set || compBookState().set || "";
+
+    // ---------- Strips as one tall picture ----------
+
+    const compMetaCache = new Map(), compBlobCache = new Map();
+    function compMetaFor(set, chapter) {
+        const key = set + "\n" + chapter;
+        if (!compMetaCache.has(key)) compMetaCache.set(key, compGet("/__visual/meta?" + compPath(set, chapter)).catch(e => { compMetaCache.delete(key); throw e; }));
+        return compMetaCache.get(key);
+    }
+    function compBlobUrl(set, chapter, file) {
+        const key = set + "\n" + chapter + "\n" + file;
+        if (!compBlobCache.has(key)) {
+            compBlobCache.set(key, compGet("/__visual/img/" + encodeURIComponent(set) + "/" + encodeURIComponent(chapter) + "/" + file, true).then(blob => URL.createObjectURL(blob)).catch(e => { compBlobCache.delete(key); throw e; }));
+        }
+        return compBlobCache.get(key);
+    }
+    // Every strip counted at one width (900), stacked: the same coordinates the reading of the bubbles uses.
+    function compGeom(meta) {
+        let top = 0;
+        const rows = meta.files.map((file, i) => {
+            const [w, h] = meta.sizes[i] || [900, 1200];
+            const hn = h * 900 / Math.max(1, w);
+            const r = { file, top, h: hn };
+            top += hn;
+            return r;
+        });
+        return { rows, T: top || 1 };
+    }
+
+    // The part of the strips between two heights (fractions of the whole), as one picture. "full": fill the width given.
+    function compSceneBox(meta, set, chapter, y0, y1, full) {
+        const g = compGeom(meta);
+        const Y0 = y0 * g.T, H = Math.max(1, (y1 - y0) * g.T);
+        const box = el("div");
+        box.className = "cc-scene";
+        box.style.aspectRatio = "900 / " + Math.round(H);
+        box.dataset.ratio = (900 / H).toFixed(3);
+        box.style.setProperty("--r", (900 / H).toFixed(3));
+        box.style.width = full ? "100%" : "min(var(--cc-pic-w, 60%), calc(var(--cc-pic-h, 60) * 1vh * " + (900 / H).toFixed(4) + "))";
+        const imgs = [];
+        for (const r of g.rows) {
+            if (r.top + r.h <= Y0 || r.top >= Y0 + H) continue;
+            const img = new Image();
+            img.alt = ""; img.draggable = false;
+            img.style.cssText = "left:0;width:100%;top:" + ((r.top - Y0) / H * 100).toFixed(4) + "%;height:" + (r.h / H * 100).toFixed(4) + "%";
+            img.dataset.file = r.file;
+            box.append(img);
+            imgs.push(img);
+        }
+        box.load = async () => {
+            await Promise.all(imgs.map(async img => { if (!img.src) { try { img.src = await compBlobUrl(set, chapter, img.dataset.file); } catch { /* the launcher is not running */ } } }));
+        };
+        return box;
+    }
+    const compLoader = () => comp.loader || (comp.loader = new IntersectionObserver(entries => { for (const e of entries) if (e.isIntersecting) { e.target.load?.(); comp.loader.unobserve(e.target); } }, { rootMargin: "1800px 600px" }));
+
+    function compApplyPicVars() {
+        const root = document.documentElement;
+        try { compApplyMotion(); } catch { /* fine */ }
+        // "Picture size" scales everything in step; width and tallest are the two limits on top of it.
+        const k = Math.max(0.3, (cfg.picScale || 100) / 100), w = cfg.companionPicWidth || 60, h = cfg.companionPicHeight || 60;
+        root.style.setProperty("--cc-pic-w", Math.min(100, w * k) + "%");
+        root.style.setProperty("--cc-pic-h", String(h * k));
+        root.style.setProperty("--cc-kw", String(+(w / 60 * k).toFixed(3)));
+        root.style.setProperty("--cc-kh", String(+(h / 60 * k).toFixed(3)));
+    }
+
+    // ---------- Cutting the chapter into scenes ----------
+
+    // Looks at the strips themselves: a row that is one flat white or black colour is a gutter between panels.
+    async function compAnalyse(set, chapter, meta, say) {
+        const g = compGeom(meta), W = 180, rows = [];
+        const canvas = document.createElement("canvas"), ctx = canvas.getContext("2d", { willReadFrequently: true });
+        for (let i = 0; i < g.rows.length; i++) {
+            say(i, g.rows.length);
+            const url = await compBlobUrl(set, chapter, g.rows[i].file);
+            const img = await new Promise((resolve, reject) => { const im = new Image(); im.onload = () => resolve(im); im.onerror = reject; im.src = url; });
+            const h = Math.max(1, Math.round(img.naturalHeight * W / Math.max(1, img.naturalWidth)));
+            canvas.width = W; canvas.height = h;
+            ctx.drawImage(img, 0, 0, W, h);
+            const data = ctx.getImageData(0, 0, W, h).data, hn = g.rows[i].h / h;
+            for (let y = 0; y < h; y++) {
+                let lo = 255, hi = 0, sum = 0;
+                for (let x = 0; x < W; x++) {
+                    const k = (y * W + x) * 4, v = data[k] * 0.299 + data[k + 1] * 0.587 + data[k + 2] * 0.114;
+                    if (v < lo) lo = v;
+                    if (v > hi) hi = v;
+                    sum += v;
+                }
+                const mean = sum / W;
+                rows.push({ top: g.rows[i].top + y * hn, h: hn, range: hi - lo, blank: hi - lo <= 16 && (mean >= 225 || mean <= 30) });
+            }
+            if (i % 4 === 3) await compPause();
+        }
+        return { rows, T: g.T };
+    }
+
+    // Panels are what lies between gutters; neighbouring panels are gathered into scenes about one screen tall.
+    function compCut({ rows, T }) {
+        const GUTTER = 22, MIN = 650, MAX = 1700, TINY = 60;
+        const panels = [];
+        let start = null, blank = 0, blankAt = 0, last = 0;
+        for (const r of rows) {
+            if (r.blank) {
+                if (blank === 0) blankAt = r.top;
+                blank += r.h;
+                if (start !== null && blank >= GUTTER) { panels.push([start, blankAt]); start = null; }
+            } else {
+                if (start === null) start = r.top;
+                blank = 0;
+                last = r.top + r.h;
+            }
+        }
+        if (start !== null) panels.push([start, last]);
+        const real = panels.filter(p => p[1] - p[0] >= TINY);
+        if (!real.length) return [[0, 1]];
+        const scenes = [];
+        let cur = null;
+        for (const p of real) {
+            if (!cur) { cur = [p[0], p[1]]; continue; }
+            if (cur[1] - cur[0] < MIN && p[1] - cur[0] <= MAX) cur[1] = p[1];
+            else { scenes.push(cur); cur = [p[0], p[1]]; }
+        }
+        if (cur) scenes.push(cur);
+        // A scene with no gutters at all is cut where the picture is calmest.
+        const cut = [];
+        for (const s of scenes) {
+            let a = s[0];
+            while (s[1] - a > MAX * 1.15) {
+                const target = a + MAX * 0.8;
+                let at = target, calm = 1e9;
+                for (const r of rows) if (r.top > a + 400 && Math.abs(r.top - target) <= 160 && r.range < calm) { calm = r.range; at = r.top; }
+                cut.push([a, at]);
+                a = at;
+            }
+            cut.push([a, s[1]]);
+        }
+        if (cut.length > 1 && cut.at(-1)[1] - cut.at(-1)[0] < 200) { const tail = cut.pop(); cut.at(-1)[1] = tail[1]; }
+        return cut.map(([a, b]) => [Math.round(a / T * 1e5) / 1e5, Math.round(b / T * 1e5) / 1e5]);
+    }
+
+    async function compScenesLoad() {
+        if (!comp.meta || !comp.chapter || comp.scenesBusy) return;
+        const set = comp.set, chapter = comp.chapter, token = comp.loading;
+        const saved = compCutsAll()[set]?.[chapter];
+        if (saved?.scenes?.length) { comp.scenes = saved.scenes; comp.scenesFor = set + "\n" + chapter; return compRender(); }
+        comp.scenesBusy = true;
+        try {
+            const data = await compAnalyse(set, chapter, comp.meta, (i, n) => { if (token === comp.loading) compNote(nt("Finding the scenes… " + (i + 1) + " of " + n, "正在切分場景… " + (i + 1) + " / " + n)); });
+            if (token !== comp.loading) return;
+            const scenes = compCut(data);
+            const all = compCutsAll();
+            all[set] = { ...(all[set] || {}), [chapter]: { scenes, time: Date.now() } };
+            GM_setValue(CUTS_KEY, JSON.stringify(all));
+            comp.scenes = scenes;
+            comp.scenesFor = set + "\n" + chapter;
+            comp.note = "";
+        } catch (e) {
+            comp.note = nt("The scenes could not be found: ", "無法切分場景：") + (e.message || e);
+        } finally { comp.scenesBusy = false; compRender(); }
+    }
+
+    // ---------- Where in the comic the reader probably is ----------
+    // The placed scenes and the links are anchors: a place in the novel and a place in the comic. Between two anchors the
+    // comic is taken to move in proportion; past the last one, the scene after it is next; with none, only a rough guess.
+
+    function compExpected() {
+        const pos = compPosition();
+        if (!pos || !comp.scenes?.length) return null;
+        const global = compGlobal(), chapter = comp.chapter;
+        const anchors = [];
+        for (const l of compLinks().filter(x => x.chapter === chapter && x.a !== undefined)) if (global.has(l.url)) anchors.push({ g: global.get(l.url) + l.line, a: l.a });
+        for (const p of compPlaced().filter(x => x.chapter === chapter && !x.sug)) if (global.has(p.url)) anchors.push({ g: global.get(p.url) + p.line, a: (p.y0 + p.y1) / 2 });
+        anchors.sort((x, y) => x.g - y.g);
+        const at = a => Math.max(0, comp.scenes.findIndex(([y0, y1]) => a >= y0 && a <= y1) < 0 ? comp.scenes.findIndex(([y0]) => y0 > a) - 1 : comp.scenes.findIndex(([y0, y1]) => a >= y0 && a <= y1));
+        if (!anchors.length) {
+            const total = [...document.querySelectorAll(".cnr-sentence")].length || 1;
+            return { index: Math.min(comp.scenes.length - 1, Math.floor(pos.g / total * comp.scenes.length)), how: "rough" };
+        }
+        let prev = null, next = null;
+        for (const x of anchors) { if (x.g <= pos.g) prev = x; else { next = x; break; } }
+        if (prev && next && next.a >= prev.a) return { index: at(prev.a + (next.a - prev.a) * (pos.g - prev.g) / Math.max(1, next.g - prev.g)), how: "between" };
+        if (prev) return { index: Math.min(comp.scenes.length - 1, at(prev.a) + (pos.g > prev.g ? 1 : 0)), how: "after" };
+        return { index: Math.max(0, at(next.a) - 1), how: "before" };
+    }
+
+    // ---------- The list of scenes (the panel in "In the text" mode) ----------
+
+    const compSceneShort = p => (p.quote || "…");
+    function compCounts() {
+        const here = compPlaced().filter(p => p.chapter === comp.chapter);
+        const sug = here.filter(p => p.sug).length;
+        return { total: comp.scenes?.length || 0, placed: here.length - sug, sug, none: (comp.scenes?.length || 0) - here.length };
+    }
+    // Where the pictures of this comic chapter are: they sit in the novel chapters that matched, which may not be loaded now.
+    function compWhere() {
+        const here = compPlaced().filter(p => p.chapter === comp.chapter);
+        const loaded = new Set([...document.querySelectorAll("#cnr-content .cnr-chapter")].map(s => s.dataset.url));
+        const by = new Map();
+        for (const p of here) by.set(p.url, (by.get(p.url) || 0) + 1);
+        return [...by].map(([url, n]) => (compNovelTitle(url) || "?") + " " + n + (loaded.has(url) ? "" : nt(" (not loaded)", "（未載入）"))).join(" · ");
+    }
+    function compGoToPicture() {
+        const figs = [...document.querySelectorAll("#cnr-content .cc-fig")];
+        if (!figs.length) return compNote(nt("None of this comic's pictures is in the novel text that is loaded now. They are in: " + (compWhere() || "nowhere yet — press Find places") + ".", "目前載入的小說文字中沒有此漫畫的圖片。圖片位於：" + (compWhere() || "尚無，請先按「尋找位置」") + "。"));
+        // The first picture after the sentence being read (document order), or the first of all when none follows.
+        const here = markTarget();
+        const after = here ? figs.find(f => here.compareDocumentPosition(f) & Node.DOCUMENT_POSITION_FOLLOWING) : null;
+        const next = after || figs[0];
+        next.scrollIntoView({ block: "center", behavior: reducedMotion() ? "auto" : "smooth" });
+        next.classList.remove("cc-pre"); compArrived.add(next.dataset.ccKey);
+        compFound(next);
+    }
+    // The state of the scenes, as lines and chips for the status area.
+    function compPicsStatusLines() {
+        if (!comp.scenes) return comp.scenesBusy ? [] : [{ text: nt("Preparing the scenes…", "正在準備場景…"), kind: "muted" }];
+        const c = compCounts();
+        const where = compWhere();
+        const pos = compPosition();
+        const gap = pos ? compGap(pos) : null;
+        const lines = [{ chips: [
+            { text: nt(c.total + " scenes", c.total + " 個場景") },
+            { text: nt(c.sug + " suggested", "建議 " + c.sug), kind: c.sug ? "accent" : "" },
+            { text: nt(c.placed + " placed", "已放置 " + c.placed), kind: c.placed ? "ok" : "" },
+            { text: nt(c.none + " without a place", "未放置 " + c.none), kind: "dim" }] }];
+        if (pos) lines.push(gap === null ? { text: nt("Reading here: no place of this comic is linked yet.", "目前閱讀處：尚未連結此漫畫。"), kind: "muted" }
+            : gap <= 40 ? { text: nt("Reading here: in step with this comic.", "目前閱讀處：與此漫畫同步。"), kind: "ok" }
+            : { text: nt("Reading here: " + gap + " sentences past the last linked place; the comic has probably moved on.", "目前閱讀處：已超過最後連結處 " + gap + " 句，漫畫可能已進到下一段。"), kind: "warn" });
+        if (where) lines.push({ text: nt("Pictures are in: ", "圖片位於：") + where, kind: "muted" });
+        return lines;
+    }
+
+    function compScenesRender() {
+        const box = comp.scenesBox;
+        if (!box) return;
+        const inline = compMode() === "inline" && !comp.searching && !comp.overview;
+        box.hidden = !inline;
+        if (!inline) return;
+        const placed = compPlaced().filter(p => p.chapter === comp.chapter);
+        const guess = comp.expected?.index ?? -1;
+        const key = JSON.stringify([comp.set, comp.chapter, comp.scenes, placed.map(p => [p.y0, p.url, p.line, p.sug ? 1 : 0, p.auto ? 1 : 0, p.quote]), comp.onlyFree, comp.pick ? 1 : 0, guess, comp.expected?.how]);
+        if (box.dataset.key === key) return;
+        box.dataset.key = key;
+        const keepTop = box.scrollTop;
+        if (!comp.scenes) { box.replaceChildren(Object.assign(el("p", comp.scenesBusy ? nt("Finding the scenes…", "正在切分場景…") : nt("Pick a comic chapter.", "請選擇漫畫章節。")), { className: "cnr-nav-meta" })); return; }
+        const set = comp.set, chapter = comp.chapter;
+        const cards = [];
+        comp.scenes.forEach(([y0, y1], i) => {
+            const p = placed.find(q => compSame(q, { chapter, y0, y1 }));
+            if (comp.onlyFree && p && i !== guess) return;
+            const card = el("div");
+            card.className = "cc-card" + (p?.sug ? " is-sug" : "") + (i === guess ? " is-guess" : "");
+            card.dataset.scene = String(i);
+            const scene = compSceneBox(comp.meta, set, chapter, y0, y1, true);
+            card.append(scene);
+            compLoader().observe(scene);
+            const cap = el("div");
+            cap.className = "cc-cap";
+            const badge = el("span", i === guess ? (comp.expected.how === "rough" ? nt("Maybe here (rough guess)", "可能在此（粗略推測）") : nt("Likely where you are reading", "可能是你正在閱讀的位置")) : "");
+            badge.className = "cc-badge";
+            const where = el("span", nt("Scene " + (i + 1) + " of " + comp.scenes.length + " · ", "場景 " + (i + 1) + " / " + comp.scenes.length + " · ") + (p ? (p.sug ? nt("suggested after “", "建議放在「") : nt("placed after “", "已放在「")) + compSceneShort(p) + "”" : nt("no place yet", "尚未放置")));
+            where.className = "cc-where";
+            const actions = el("div");
+            actions.className = "cc-actions";
+            const target = { set, chapter, y0, y1 };
+            const act = (label, run, variant) => textButton(actions, label, run, variant);
+            if (!p) {
+                act(nt("Place at my reading position", "放在目前閱讀位置"), () => compPlaceHere(target), "primary");
+                act(nt("Pick a paragraph…", "點選段落…"), () => compPickStart(target));
+            } else {
+                if (p.sug) act(nt("Keep", "採用"), () => compKeep(p), "primary");
+                act(nt("Show in text", "在文字中顯示"), () => compShow(p));
+                act(nt("Move…", "移動…"), () => compPickStart({ ...target, old: p }));
+                act(nt("Remove", "移除"), () => compRemovePlaced(p), "danger");
+            }
+            if (i === guess || !p) cap.append(...(i === guess ? [badge] : []));
+            cap.append(where, actions);
+            card.append(cap);
+            cards.push(card);
+        });
+        box.replaceChildren(...(cards.length ? cards : [Object.assign(el("p", nt("Every scene has a place.", "每個場景都已放置。")), { className: "cnr-nav-meta" })]));
+        box.scrollTop = keepTop;
+        if (comp.focusScene !== undefined) {
+            const card = box.querySelector('[data-scene="' + comp.focusScene + '"]');
+            comp.focusScene = undefined;
+            if (card) { comp.listManual = true; box.scrollTop = card.offsetTop - box.offsetTop - 8; card.classList.add("cx-flash"); }
+        }
+    }
+
+    // The list follows the reading unless the reader has scrolled it by hand.
+    function compGuessTick() {
+        if (!comp.box || compMode() !== "inline" || !comp.scenes) return;
+        const guess = compExpected();
+        const same = (guess?.index ?? -1) === (comp.expected?.index ?? -1) && guess?.how === comp.expected?.how;
+        if (same) return;
+        comp.expected = guess;
+        compRender();
+        if (!comp.listManual && guess) {
+            const card = comp.scenesBox.querySelector('[data-scene="' + guess.index + '"]');
+            if (card) comp.scenesBox.scrollTo({ top: card.offsetTop - comp.scenesBox.offsetTop - 8, behavior: "smooth" });
+        }
+    }
+
+    function compKeep(p, set = comp.set) {
+        compSetPlaced(compPlaced(set).map(q => compSame(q, p) && q.url === p.url && q.line === p.line ? { ...q, sug: undefined, auto: 1 } : q), set);
+        compPicsRender(true);
+        setStatus(nt("Kept: the picture is placed.", "已採用：圖片已放置。"));
+        compRender();
+    }
+    function compKeepAll() {
+        const n = compPlaced().filter(p => p.chapter === comp.chapter && p.sug).length;
+        compSetPlaced(compPlaced().map(q => q.chapter === comp.chapter && q.sug ? { ...q, sug: undefined, auto: 1 } : q));
+        compPicsRender(true);
+        compNote(nt("Kept " + n + " suggestions.", "已採用 " + n + " 個建議。"));
+        setStatus(nt("Kept " + n + " suggested pictures.", "已採用 " + n + " 張建議圖片。"));
+    }
+    // Pictures you removed are remembered, so placing pictures from links does not bring them back.
+    const PICS_OFF_KEY = "cnr-companion-pics-off-v1";
+    const compOffAll = () => { try { return JSON.parse(GM_getValue(PICS_OFF_KEY, "{}")) || {}; } catch { return {}; } };
+    const compOff = set => compOffAll()[navBook]?.[set] || [];
+    function compAddOff(list, set) {
+        if (!list.length) return;
+        const all = compOffAll();
+        all[navBook] = { ...(all[navBook] || {}), [set]: compOff(set).concat(list.map(p => ({ chapter: p.chapter, y0: p.y0, y1: p.y1 }))) };
+        GM_setValue(PICS_OFF_KEY, JSON.stringify(all));
+    }
+    function compRemovePlaced(p, set = comp.set) {
+        compAddOff([p], set);
+        compSetPlaced(compPlaced(set).filter(q => !(compSame(q, p) && q.url === p.url && q.line === p.line)), set);
+        compPicsRender(true);
+        setStatus(nt("Picture removed from the text.", "已從文字中移除圖片。"));
+        compRender();
+    }
+    function compClearPics() {
+        const before = compPlaced().length;
+        compAddOff(compPlaced().filter(p => p.chapter === comp.chapter && (p.sug || p.auto)), comp.set);
+        compSetPlaced(compPlaced().filter(p => !(p.chapter === comp.chapter && (p.sug || p.auto))));
+        compPicsRender(true);
+        compNote(nt("Removed " + (before - compPlaced().length) + " suggested or automatic placements.", "已移除 " + (before - compPlaced().length) + " 個建議或自動放置。"));
+    }
+    function compShow(p) {
+        const section = [...document.querySelectorAll(".cnr-chapter")].find(x => x.dataset.url === p.url);
+        const item = section?.querySelectorAll(".cnr-sentence")[p.line];
+        const index = item ? st.queue.findIndex(q => q.element === item) : -1;
+        if (index < 0) return compNote(nt("That part of the novel is not loaded. Scroll the novel there first.", "小說的該部分尚未載入。請先捲動到該處。"));
+        jumpTo(index);
+    }
+
+    // ---------- Choosing a place ----------
+
+    function compPickStart(target) {
+        comp.pick = target;
+        document.documentElement.classList.add("cc-picking");
+        compPickPill(true);
+        compRender();
+    }
+    // A cancel control that does not depend on the side panel being open.
+    function compPickPill(show) {
+        const status = st.status;
+        if (!show) { if (status?.dataset.kind === "anchor") status.style.visibility = "hidden"; return; }
+        // The same notice at the top that "I hear a different line" uses, so it never covers the player.
+        showToast(nt("Tap the paragraph the picture goes after", "點選圖片要放在哪一段之後"), "anchor",
+            { label: nt("Cancel", "取消"), run: compPickStop }, 120000);
+    }
+    function compPickStop() {
+        if (!comp.pick) return;
+        comp.pick = null;
+        document.documentElement.classList.remove("cc-picking");
+        compPickPill(false);
+        compRender();
+    }
+    // The place is the end of a paragraph: the last sentence of it (or the nearest one before it).
+    function compPlaceAfter(target, paragraph) {
+        const section = paragraph.closest(".cnr-chapter");
+        const items = [...(section?.querySelectorAll(".cnr-sentence") || [])];
+        let last = null;
+        for (let p = paragraph; p && !last; p = p.previousElementSibling) last = [...p.querySelectorAll?.(".cnr-sentence") || []].pop() || null;
+        const line = items.indexOf(last);
+        if (line < 0) return compNote(nt("Pick a paragraph with text.", "請選擇有文字的段落。"));
+        const { set, chapter, y0, y1 } = target;
+        const entry = { chapter, y0, y1, url: section.dataset.url, line, quote: last.textContent.trim().slice(0, 30), novel: compNovelTitle(section.dataset.url) };
+        const rest = compPlaced(set).filter(q => !compSame(q, entry));
+        rest.push(entry);
+        compSetPlaced(rest, set);
+        comp.listManual = false;
+        compPicsRender(true);
+        setStatus(nt("Picture placed after “" + entry.quote + "”.", "圖片已放在「" + entry.quote + "」之後。"));
+        compRender();
+    }
+    function compPickDone(paragraph) {
+        const target = comp.pick;
+        comp.pick = null;
+        document.documentElement.classList.remove("cc-picking");
+        compPickPill(false);
+        compPlaceAfter(target, paragraph);
+    }
+    // The paragraph being read now.
+    function compPlaceHere(target) {
+        const pos = compPosition();
+        const item = pos && [...document.querySelectorAll(".cnr-chapter")].find(s => s.dataset.url === pos.url)?.querySelectorAll(".cnr-sentence")[pos.line];
+        const paragraph = item?.closest(".cnr-paragraph");
+        if (!paragraph) return compNote(nt("Start reading the novel where this scene belongs, then press this again.", "請先閱讀到此場景對應的小說位置，再按一次。"));
+        compPlaceAfter(target, paragraph);
+    }
+
+    // ---------- Suggestions ----------
+
+    async function compSuggest(again) {
+        if (!comp.meta || comp.busy) return;
+        const set = comp.set, chapter = comp.chapter, token = comp.loading;
+        const stale = () => token !== comp.loading || !comp.box;
+        comp.busy = true;
+        try {
+            for (let i = 0; comp.scenesBusy && i < 600; i++) await new Promise(r => setTimeout(r, 200));
+            if (!comp.scenes) await compScenesLoad();
+            if (!comp.scenes || stale()) return;
+            const ocr = await compOcr(again, stale);
+            if (!ocr || stale()) return;
+            compNote(nt("Matching the text with the novel…", "正在與小說比對…"));
+            await compPause();
+            const { nodes, place, need } = await compCandidates(ocr);
+            if (stale()) return;
+            const placed = compPlaced(set);
+            const keep = placed.filter(p => !(p.chapter === chapter && p.sug));
+            const added = [];
+            for (const [y0, y1] of comp.scenes) {
+                if (keep.some(p => compSame(p, { chapter, y0, y1 }))) continue;
+                const inside = nodes.filter(n => n.a >= y0 && n.a <= y1 && n.ql >= 6 && n.score >= need).sort((x, y) => y.w - x.w);
+                for (const n of inside) {
+                    const where = place(st.queue[n.i]);
+                    if (!where) continue;
+                    added.push({ chapter, y0, y1, url: where.url, line: where.line, quote: st.queue[n.i].text.trim().slice(0, 30), novel: compNovelTitle(where.url), sug: 1 });
+                    break;
+                }
+            }
+            compSetPlaced(keep.concat(added), set);
+            compOcrCache.delete(set + "\n" + chapter);
+            compPicsRender(true);
+            compNote(nt("Suggested a place for " + added.length + " of " + comp.scenes.length + " scenes (read with " + compEngineName(ocr.engine) + "). Keep the good ones, and use the guess in the list for the rest.",
+                "已為 " + comp.scenes.length + " 個場景中的 " + added.length + " 個建議位置（以 " + compEngineName(ocr.engine) + " 讀取）。請採用好的，其餘可依清單中的推測自行放置。"));
+        } catch (e) {
+            compNote(String(e.message || e));
+        } finally { comp.busy = false; compRender(); }
+    }
+
+    // ---------- The pictures in the novel ----------
+
+    // ---------- Layout ----------
+    // Settings → Pictures → Layout. "between": after the paragraph, centred (works everywhere). "beside": floated to one
+    // side of the paragraph, the text wrapping round it. "spread": in a column of their own beside the text, each level with
+    // its paragraph. Beside and spread need scrolling, horizontal text and room; otherwise the pictures go between.
+    function compLayout() {
+        const want = ["between", "beside", "spread"].includes(cfg.picLayout) ? cfg.picLayout : "between";
+        if (want === "between" || !st.root) return "between";
+        const pag = st.root.dataset.navigation === "paginated", vert = st.root.dataset.orientation === "vertical";
+        // Vertical pages give each picture a page of its own. Vertical text has no own column, so it becomes "beside". Horizontal pages use "beside".
+        if (pag && vert) return "between";
+        if (want === "spread" && (pag || vert)) return innerWidth >= 600 ? "beside" : "between";
+        if (want === "spread" && innerWidth < 900) return innerWidth >= 600 ? "beside" : "between";
+        if (want === "beside" && innerWidth < 600) return "between";
+        return want;
+    }
+    function compApplyLayout() {
+        const root = document.documentElement, layout = compLayout();
+        root.dataset.ccLayout = layout;
+        root.dataset.ccFrame = ["plain", "rounded", "card"].includes(cfg.picFrame) ? cfg.picFrame : "rounded";
+        root.dataset.ccButtons = cfg.picButtons === "hover" ? "hover" : "always";
+        root.style.setProperty("--cc-float-w", Math.min(90, (cfg.picFloatWidth || 42) * Math.max(0.3, (cfg.picScale || 100) / 100)) + "%");
+        root.style.setProperty("--cc-col", Math.round((cfg.picColumnWidth || 340) * Math.max(0.3, (cfg.picScale || 100) / 100)) + "px");
+        return layout;
+    }
+    // In the book spread, the picture level with where you are reading is the one in full; the others step back.
+    function compSpreadTick() {
+        if (document.documentElement.dataset.ccLayout !== "spread") return;
+        const figs = [...document.querySelectorAll("#cnr-content .cc-place")];
+        let best = null, bestD = 1e9;
+        const mid = innerHeight * 0.4;
+        for (const f of figs) { const r = f.getBoundingClientRect(); if (r.bottom < 0 || r.top > innerHeight) continue; const d = r.top <= mid && r.bottom >= mid ? 0 : Math.min(Math.abs(r.top - mid), Math.abs(r.bottom - mid)); if (d < bestD) { bestD = d; best = f; } }
+        for (const f of figs) f.classList.toggle("is-near", f === best);
+    }
+
+    // ---------- Motion ----------
+    // Settings → Pictures → Motion. A picture that is below the screen waits hidden in its "before" state and eases into
+    // place as you scroll to it, once; one that is already on screen when drawn does not move at all (no flash on load or
+    // redraw). Off when the system asks for reduced motion.
+    const COMP_ARRIVE = ["none", "fade", "rise", "drop", "zoom", "slide", "blur"];
+    const compArriveStyle = () => (reducedMotion() ? "none" : COMP_ARRIVE.includes(cfg.picArrive) ? cfg.picArrive : "drop");
+    const compChapterStyle = () => (reducedMotion() ? "none" : ["none", "fade", "slide"].includes(cfg.picChapterMotion) ? cfg.picChapterMotion : "fade");
+    const compFoundStyle = () => (reducedMotion() ? "none" : ["none", "ring", "pulse"].includes(cfg.picFoundMotion) ? cfg.picFoundMotion : "ring");
+    function compApplyMotion() {
+        const root = document.documentElement;
+        root.dataset.ccArrive = compArriveStyle();
+        root.dataset.ccChapter = compChapterStyle();
+        root.dataset.ccFound = compFoundStyle();
+    }
+    const compArrived = new Set();
+    let compArriveObs = null;
+    function compArriveIn(fig) {
+        fig.classList.remove("cc-pre");
+        fig.classList.add("cc-in");
+        clearTimeout(fig.ccInTimer);
+        fig.ccInTimer = setTimeout(() => fig.classList.remove("cc-in"), 900);
+    }
+    function compArriveWatch(fig) {
+        if (compArrived.has(fig.dataset.ccKey) || typeof IntersectionObserver === "undefined") return;
+        compArriveObs = compArriveObs || new IntersectionObserver(entries => {
+            for (const e of entries) {
+                const f = e.target;
+                if (compArrived.has(f.dataset.ccKey)) { compArriveObs.unobserve(f); f.classList.remove("cc-pre"); continue; }
+                if (!f.ccSeen) {
+                    // The first report says where it was when drawn: on screen means it stays still.
+                    f.ccSeen = true;
+                    if (e.isIntersecting || compArriveStyle() === "none") { compArrived.add(f.dataset.ccKey); compArriveObs.unobserve(f); }
+                    else f.classList.add("cc-pre");
+                    continue;
+                }
+                if (!e.isIntersecting) continue;
+                compArriveObs.unobserve(f);
+                compArrived.add(f.dataset.ccKey);
+                compArriveIn(f);
+            }
+        }, { rootMargin: "0px 0px -6% 0px", threshold: 0 });
+        compArriveObs.observe(fig);
+    }
+    // "Go to a picture": the picture is marked once, so the eye finds it.
+    function compFound(fig) {
+        const style = compFoundStyle();
+        if (style === "none") return;
+        fig.classList.remove("cc-ring", "cc-pulse"); void fig.offsetWidth;
+        fig.classList.add(style === "pulse" ? "cc-pulse" : "cc-ring");
+        setTimeout(() => fig.classList.remove("cc-ring", "cc-pulse"), 1600);
+    }
+    function compLayoutControls(parent, pick, seg, slider) {
+        const redraw = { apply: false, then: () => { compApplyLayout(); compPicsRender(true); } };
+        const vertical = () => cfg.orientation === "vertical", pages = () => cfg.navigation === "paginated";
+        seg(parent, nt("Where pictures go", "圖片位置"), "picLayout", [["between", nt("Between paragraphs", "段落之間")], ["beside", nt("Beside, text wraps", "旁邊・文字環繞")], ["spread", nt("Own column", "獨立欄")]], { ...redraw, when: () => !vertical(), help: nt("Beside and own column need scrolling (not pages), horizontal text and a wide enough window; otherwise pictures go between paragraphs.", "「旁邊」與「獨立欄」需要捲動模式、橫排文字與足夠寬的視窗；否則會放在段落之間。") });
+        // Vertical text has no spare column, so "own column" is not offered there.
+        seg(parent, nt("Where pictures go", "圖片位置"), "picLayout", [["between", nt("Between columns", "直行之間")], ["beside", nt("Beside, text wraps", "旁邊・文字環繞")]], { ...redraw, when: () => vertical() && !pages(), help: nt("Vertical text has no spare column, so there is no own-column choice here.", "直排文字沒有多餘的欄，因此不提供「獨立欄」。") });
+        noteText(parent, nt("In vertical pages every picture gets a page of its own (a leaf of its own in a double-page spread), so it never sits across two pages.", "直排分頁模式下，每張圖片獨佔一頁（雙頁展開時獨佔一個頁面），不會跨頁。"), { when: () => vertical() && pages() });
+        seg(parent, nt("Which side", "哪一側"), "picSide", [["alternate", nt("Alternate", "左右交替")], ["left", nt("Left", "左")], ["right", nt("Right", "右")]], { ...redraw, when: () => !vertical() && !(pages()) && (cfg.picLayout === "beside" || cfg.picLayout === "spread"), help: nt("For the own column, Alternate keeps it on the right.", "獨立欄選「交替」時放在右側。") });
+        seg(parent, nt("Which side", "哪一側"), "picSide", [["alternate", nt("Alternate", "上下交替")], ["left", nt("Top", "上")], ["right", nt("Bottom", "下")]], { ...redraw, when: () => vertical() && !pages() && cfg.picLayout === "beside", help: nt("In vertical text, pictures sit at the top or the bottom of the columns.", "直排文字中，圖片位於直行的上方或下方。") });
+        slider(parent, nt("Width beside the text", "旁邊圖片寬度"), "picFloatWidth", 25, 60, 1, "%", { ...redraw, when: () => cfg.picLayout === "beside" });
+        slider(parent, nt("Picture column width", "圖片欄寬度"), "picColumnWidth", 220, 560, 10, " px", { ...redraw, when: () => cfg.picLayout === "spread" });
+        seg(parent, nt("Frame", "外框"), "picFrame", [["plain", nt("Plain", "無")], ["rounded", nt("Rounded", "圓角")], ["card", nt("Card", "卡片")]], redraw);
+        seg(parent, nt("Picture buttons", "圖片按鈕"), "picButtons", [["always", nt("Always", "一直顯示")], ["hover", nt("When pointing at it", "指向時")]], redraw);
+    }
+    function compMotionControls(parent, pick, bar) {
+        const then = which => ({ apply: false, then: () => { compApplyMotion(); compMotionPreview(which); } });
+        pick(parent, nt("Pictures arriving", "圖片出現方式"), "picArrive", [["drop", nt("Drop in", "落下")], ["rise", nt("Rise", "浮起")], ["fade", nt("Fade", "淡入")], ["zoom", nt("Zoom", "放大")], ["slide", nt("Slide in from the sides", "左右滑入")], ["blur", nt("Come into focus", "由模糊變清晰")], ["none", nt("Still", "不動")]], { ...then("arrive"), help: nt("How a picture in the text appears as you scroll to it. Choosing one plays it on the pictures on screen.", "捲動到文字中的圖片時，圖片如何出現。選擇後會在畫面上的圖片播放。") });
+        pick(parent, nt("Changing comic chapter (beside the text)", "切換漫畫章節（並排）"), "picChapterMotion", [["fade", nt("Cross-fade", "淡入淡出")], ["slide", nt("Slide", "滑動")], ["none", nt("Jump", "直接切換")]], then("chapter"));
+        pick(parent, nt("Go to a picture", "前往圖片"), "picFoundMotion", [["ring", nt("Ring", "外框閃爍")], ["pulse", nt("Pulse", "放大一下")], ["none", nt("Nothing", "無")]], then("found"));
+        if (reducedMotion()) noteText?.(parent, nt("Your system asks for reduced motion, so pictures stay still whatever is chosen here.", "系統要求減少動態效果，因此無論此處如何選擇，圖片都不會移動。"));
+        bar(parent, [[nt("Preview arriving", "預覽出現方式"), () => compMotionPreview("arrive")], [nt("Preview going to a picture", "預覽前往圖片"), () => compMotionPreview("found")]]);
+    }
+    // Plays the chosen arrival on the pictures on screen now (from Settings), or says where to look.
+    function compMotionPreview(which = "arrive") {
+        compApplyMotion();
+        const figs = [...document.querySelectorAll("#cnr-content .cc-fig")].filter(f => { const r = f.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight && r.width > 0; });
+        if (which === "chapter") {
+            if (!comp.scroller || compMode() !== "follow") return setStatus(nt("Open the comic beside the text to see this.", "請以「並排」開啟漫畫面板以預覽。"));
+            const keep = comp.chapter;
+            return compOpenChapter(keep, comp.scroller.scrollTop / Math.max(1, comp.scroller.scrollHeight));
+        }
+        if (!figs.length) return setStatus(nt("Scroll to a comic picture in the text to see it.", "請捲動到文字中的漫畫圖片以預覽。"));
+        if (which === "found") return compFound(figs[0]);
+        if (compArriveStyle() === "none") return setStatus(nt("Pictures do not move with this choice.", "此選項下圖片不會移動。"));
+        for (const f of figs) { f.classList.remove("cc-in"); f.classList.add("cc-pre"); }
+        void document.body.offsetWidth;
+        requestAnimationFrame(() => requestAnimationFrame(() => figs.forEach((f, i) => setTimeout(() => compArriveIn(f), i * 90))));
+    }
+    // Each picture is given a shape from its proportions and how many pictures share the place, so vertical pages can lay it out
+    // like a book does: landscape and panoramic across the page, portrait and double as a column, square with the text around it,
+    // and anything bigger on a page of its own.
+    function compShape(node) {
+        const figs = node.classList.contains("cc-stack") ? [...node.querySelectorAll(".cc-fig")] : [node];
+        const rs = figs.map(f => parseFloat(f.dataset.ccRatio)).filter(Boolean);
+        if (!rs.length || rs.length < figs.length) return "";
+        if (figs.length >= 3) return cfg.navigation === "paginated" ? "full" : "double";
+        if (figs.length === 2) return "double";
+        const r = rs[0], c = document.querySelector("#cnr-content"), W = c?.clientWidth || innerWidth, H = c?.clientHeight || innerHeight;
+        if (r >= 2.2) return "panoramic";
+        if (r >= 1.2) return "landscape";
+        if (r >= 0.85) return "square";
+        // A tall picture that would need most of the page's width becomes a full page.
+        // (Only in pages. When scrolling a tall picture is simply a tall column, however narrow the window.)
+        return cfg.navigation === "paginated" && r * (H - 80) > 0.62 * W ? "full" : "portrait";
+    }
+    function compShapeTag() {
+        for (const n of document.querySelectorAll("#cnr-content .cc-stack, #cnr-content .cc-fig:not(.cc-stack .cc-fig)")) {
+            const shape = compShape(n);
+            if (shape) n.dataset.ccShape = shape; else delete n.dataset.ccShape;
+            if (n.classList.contains("cc-stack")) n.style.setProperty("--n", n.querySelectorAll(".cc-fig").length);
+        }
+        if (cfg.navigation === "paginated") { pageSignature = ""; refreshPages(); }
+    }
+    // Beside the text, a picture only floats when there is text to wrap. Text that is a little shorter than the picture
+    // makes the picture smaller; text that is much shorter makes it sit centred on its own; two such pictures in a row share a line.
+    let compFlowSig = "";
+    function compFlowReset() {
+        document.querySelectorAll("#cnr-content .cc-pair").forEach(pair => pair.replaceWith(...pair.children));
+        document.querySelectorAll("#cnr-content .cc-place").forEach(n => { n.classList.remove("cc-solo"); n.style.removeProperty("--cc-fit"); });
+    }
+    function compFlow(force) {
+        if (document.documentElement.dataset.ccLayout !== "beside") { if (compFlowSig) { compFlowReset(); compFlowSig = ""; } return; }
+        const nodes = [...document.querySelectorAll("#cnr-content .cc-place")];
+        const ratioOf = n => [...(n.matches(".cc-stack") ? n.querySelectorAll(".cc-fig") : [n])].every(f => f.dataset.ccRatio);
+        const content = document.querySelector("#cnr-content");
+        const sig = [innerWidth, content?.clientWidth, nodes.length, nodes.filter(ratioOf).length, cfg.picFloatWidth, cfg.picScale, cfg.picSide].join("|");
+        if (!force && sig === compFlowSig) return;
+        compFlowSig = sig;
+        compFlowReset();
+        const plan = [];
+        for (const n of nodes) {
+            if (!ratioOf(n)) continue;
+            const picture = n.offsetHeight;
+            let text = 0;
+            for (let sib = n.nextElementSibling; sib; sib = sib.nextElementSibling) {
+                if (sib.matches(".cc-place, .cc-fig, .cc-stack, .cc-pair")) break;
+                if (sib.matches(".cnr-paragraph")) text += sib.offsetHeight;
+            }
+            if (!picture) continue;
+            plan.push({ n, solo: text < picture * 0.6, fit: text < picture && text >= picture * 0.6 ? Math.max(0.6, text / picture) : 1 });
+        }
+        for (const { n, solo, fit } of plan) {
+            if (solo) n.classList.add("cc-solo");
+            else if (fit < 1) n.style.setProperty("--cc-fit", fit.toFixed(2));
+        }
+        // Two pictures with no text between them share one line.
+        for (const { n, solo } of plan) {
+            if (!solo || !n.isConnected || n.parentElement?.classList.contains("cc-pair")) continue;
+            const next = n.nextElementSibling;
+            if (!next || !next.classList.contains("cc-solo")) continue;
+            const pair = document.createElement("div");
+            pair.className = "cc-pair";
+            n.before(pair);
+            pair.append(n, next);
+        }
+    }
+    let compShapeTimer = 0;
+    function compShapeSoon() { clearTimeout(compShapeTimer); compShapeTimer = setTimeout(() => { compShapeTag(); compFlow(); }, 200); }
+    window.addEventListener("resize", () => compShapeSoon());
+
+    function compFigure(p) {
+        const fig = el("figure");
+        fig.className = "cc-fig cx-ui" + (p.sug ? " is-sug" : "");
+        fig.contentEditable = "false";
+        fig.dataset.ccKey = [p.set, p.chapter, p.y0, p.y1].join("|");
+        compArriveWatch(fig);
+        const slot = el("div");
+        slot.className = "cc-slot";
+        fig.append(slot);
+        compMetaFor(p.set, p.chapter).then(meta => { const scene = compSceneBox(meta, p.set, p.chapter, p.y0, p.y1, false); slot.replaceChildren(scene); fig.dataset.ccRatio = scene.dataset.ratio; fig.style.setProperty("--r", scene.dataset.ratio); compLoader().observe(scene); compShapeSoon(); })
+            .catch(() => { slot.textContent = nt("The launcher was not found, so the picture cannot be shown.", "找不到啟動程式，無法顯示圖片。"); });
+        const cap = el("figcaption");
+        const mine = { chapter: p.chapter, y0: p.y0, y1: p.y1, url: p.url, line: p.line };
+        cap.append(Object.assign(el("span", p.sug ? nt("Suggested place", "建議位置") : nt("Placed", "已放置")), { className: "cc-state" }));
+        const act = (label, run, variant) => textButton(cap, label, event => { event.stopPropagation(); run(); }, variant);
+        if (p.sug) act(nt("Keep", "採用"), () => compKeep(mine, p.set), "primary");
+        act(nt("Move", "移動"), () => compPickStart({ set: p.set, chapter: p.chapter, y0: p.y0, y1: p.y1, old: mine }));
+        act(nt("Remove", "移除"), () => compRemovePlaced(mine, p.set));
+        fig.append(cap);
+        return fig;
+    }
+
+    // The sentences that carry a picture or a link, for the reading bar.
+    const compRibbon = { map: new Map(), version: 0 };
+    const compRibbonKind = element => compRibbon.map.get(element) || "";
+    const compRibbonVersion = () => compRibbon.version;
+    const compRibbonLabel = kind => ({ pic: nt("comic picture placed here", "此處放有漫畫圖片"), sug: nt("comic picture suggested here", "此處建議放漫畫圖片"), link: nt("linked to the comic", "已連結到漫畫"), auto: nt("linked to the comic automatically", "自動連結到漫畫") })[kind] || "";
+
+    function compRibbonRebuild(sections) {
+        const book = navBook, map = new Map();
+        const lists = new Map(sections.map(s => [s.dataset.url, [...s.querySelectorAll(".cnr-sentence")]]));
+        const put = (url, line, kind) => { const e = lists.get(url)?.[line]; if (e && !(map.get(e) === "pic" || map.get(e) === "sug" && kind !== "pic")) map.set(e, kind); };
+        const active = compActiveSet();
+        for (const [set, items] of Object.entries(compAll()[book] || {})) if (set === active) for (const l of items) if (!comicIsSkipped(set, l.chapter)) put(l.url, l.line, l.auto ? "auto" : "link");
+        for (const [set, items] of Object.entries(compPicsAll()[book] || {})) if (set === active) for (const p of items) if (!comicIsSkipped(set, p.chapter)) put(p.url, p.line, p.sug ? "sug" : "pic");
+        compRibbon.map = map;
+        compRibbon.version++;
+    }
+
+    function compPicsRender(force) {
+        const on = compPicsOn();
+        const sections = [...document.querySelectorAll("#cnr-content .cnr-chapter")];
+        const all = compPicsAll()[navBook] || {};
+        const active = compActiveSet();
+        const list = on ? Object.entries(all).filter(([set]) => set === active).flatMap(([set, items]) => items.filter(p => !comicIsSkipped(set, p.chapter)).map(p => ({ ...p, set }))) : [];
+        const layout = compApplyLayout(), sideMode = ["left", "right"].includes(cfg.picSide) ? cfg.picSide : "alternate";
+        const sig = layout + "|" + sideMode + "|" + on + "|" + active + "|" + JSON.stringify(comicSkips(active)) + "|" + (cfg.companionStack !== false) + "|" + list.map(p => [p.set, p.chapter, p.y0, p.y1, p.url, p.line, p.sug ? 1 : 0, p.auto ? 1 : 0].join(":")).join(",") + "|" + sections.map(s => s.dataset.url + ":" + s.querySelectorAll(".cnr-sentence").length).join(",") + "|" + (GM_getValue(COMPANION_LINKS, "").length);
+        const present = document.querySelectorAll(".cc-fig").length;
+        if (!force && sig === comp.figSig && present === comp.figCount) return;
+        if (cfg.navigation === "paginated") {
+            // Pictures change where the pages break, so the pages are measured again once they are in (and again when they have sized).
+            for (const wait of [0, 700]) setTimeout(() => { if (cfg.navigation === "paginated") { pageSignature = ""; refreshPages(); } compShapeTag(); }, wait);
+        }
+        comp.figSig = sig;
+        compRibbonRebuild(sections);
+        document.querySelectorAll(".cc-pair").forEach(f => f.remove());
+        document.querySelectorAll(".cc-stack").forEach(f => f.remove());
+        document.querySelectorAll(".cc-fig").forEach(f => f.remove());
+        comp.figCount = 0; compFlowSig = "";
+        if (!on) return;
+        for (const section of sections) {
+            const items = [...section.querySelectorAll(".cnr-sentence")];
+            const mine = list.filter(p => p.url === section.dataset.url).sort((a, b) => a.line - b.line || a.y0 - b.y0);
+            const groups = new Map();
+            for (const p of mine) {
+                const paragraph = items[p.line]?.closest(".cnr-paragraph");
+                if (!paragraph) continue;
+                if (!groups.has(paragraph)) groups.set(paragraph, []);
+                groups.get(paragraph).push(compFigure(p));
+                comp.figCount++;
+            }
+            // Pictures that crowd the end of the chapter, or sit in neighbouring short paragraphs of one comic chapter, share a row.
+            if (cfg.companionStack !== false && groups.size > 1) {
+                const paras = [...section.querySelectorAll(".cnr-paragraph")];
+                const chapterOf = figs => new Set(figs.map(f => f.dataset.ccKey.split("|")[1])).size === 1 ? figs[0].dataset.ccKey.split("|")[1] : null;
+                let entries = [...groups].map(([paragraph, figs]) => ({ paragraph, figs, i: paras.indexOf(paragraph) })).filter(e => e.i >= 0).sort((a, b) => a.i - b.i);
+                const tail = entries.filter(e => e.i >= paras.length - 3);
+                if (tail.length > 1) {
+                    const last = tail[tail.length - 1];
+                    last.figs = tail.flatMap(e => e.figs);
+                    entries = entries.filter(e => e === last || !tail.includes(e));
+                }
+                if (cfg.companionNear !== false) {
+                    const merged = [];
+                    for (const e of entries) {
+                        const before = merged[merged.length - 1];
+                        const line = parseFloat(getComputedStyle(e.paragraph).lineHeight) || 24;
+                        const short = e.paragraph.getBoundingClientRect().height < line * 2.4;
+                        if (before && e.i - before.i === 1 && short && chapterOf(before.figs) && chapterOf(before.figs) === chapterOf(e.figs)) { e.figs = before.figs.concat(e.figs); merged[merged.length - 1] = e; } else merged.push(e);
+                    }
+                    entries = merged;
+                }
+                groups.clear();
+                for (const e of entries) groups.set(e.paragraph, e.figs);
+            }
+            // Several pictures after one paragraph become one row to swipe through, not a long pile.
+            let seen = 0, turn = 0;
+            const place = node => {
+                if (layout === "between") return node;
+                // Beside the paragraph or in the spread's column: before the paragraph, so it lines up with its top.
+                const side = layout === "spread" ? (sideMode === "left" ? "left" : "right") : sideMode === "alternate" ? (turn++ % 2 ? "left" : "right") : sideMode;
+                node.classList.add("cc-place", "cc-side-" + side);
+                if (sideMode !== "alternate") node.classList.add("cc-fixed-side");
+                return node;
+            };
+            const put = (paragraph, node) => { if (layout === "between") paragraph.after(node); else paragraph.before(node); };
+            for (const [paragraph, figs] of groups) {
+                if (figs.length < 2 || cfg.companionStack === false) {
+                    if (layout === "between") { let at = paragraph; for (const f of figs) { at.after(f); at = f; } }
+                    else for (const f of figs) put(paragraph, place(f));
+                    continue;
+                }
+                const stack = el("div");
+                stack.className = "cc-stack cx-ui";
+                stack.contentEditable = "false";
+                const bar = el("div");
+                bar.className = "cc-stack-bar";
+                const label = el("span");
+                const prev = textButton(bar, "‹", () => row.scrollBy({ left: -row.clientWidth, behavior: "smooth" }));
+                const next = textButton(bar, "›", () => row.scrollBy({ left: row.clientWidth, behavior: "smooth" }));
+                const row = el("div");
+                row.className = "cc-stack-row";
+                row.append(...figs);
+                const note = () => {
+                    const i = Math.min(figs.length, Math.round(row.scrollLeft / Math.max(1, row.clientWidth)) + 1);
+                    label.textContent = i + " / " + figs.length + " " + nt("pictures here", "張圖片");
+                    // Every slide gets the room of the tallest, so the text below does not move when you swipe.
+                    const h = Math.max(...figs.map(f => f.offsetHeight)); if (h) row.style.height = h + "px";
+                };
+                if (typeof ResizeObserver !== "undefined") figs.forEach(f => new ResizeObserver(() => note()).observe(f));
+                row.addEventListener("scroll", note, { passive: true });
+                bar.prepend(label);
+                bar.append(prev, next);
+                // The counter sits above the pictures, where it stays put whatever the height of the slide below it.
+                stack.append(bar, row);
+                note();
+                put(paragraph, place(stack));
+                seen++;
+            }
+        }
+        for (const wait of [0, 600, 1800]) setTimeout(() => compFlow(true), wait);
+    }
+
+    // Titles of novel chapters are remembered, so the lists can name chapters that are not loaded now.
+    function compRememberTitles() {
+        let titles = null;
+        for (const section of document.querySelectorAll(".cnr-chapter")) {
+            const t = section.querySelector("h2")?.textContent?.trim();
+            if (!t || !section.dataset.url) continue;
+            titles ||= (() => { try { return JSON.parse(GM_getValue(TITLES_KEY, "{}")) || {}; } catch { return {}; } })();
+            if (titles[section.dataset.url] !== t) { titles[section.dataset.url] = t.slice(0, 80); titles.dirty = true; }
+        }
+        if (titles?.dirty) { delete titles.dirty; GM_setValue(TITLES_KEY, JSON.stringify(titles)); }
+    }
+
+    // A scene that has a link but no picture yet gets one after its linked sentence (links can come from the panel's own
+    // linking, which places no pictures). Uses the scenes already cut; places nothing where a picture already is.
+    function compFillFromLinks(set) {
+        if (!set) return 0;
+        const links = (compAll()[navBook]?.[set] || []).filter(l => l.a !== undefined && l.url && l.line !== undefined);
+        if (!links.length) return 0;
+        const cuts = compCutsAll()[set] || {};
+        const placed = compPlaced(set).concat(compOff(set));
+        const added = [];
+        const byChapter = new Map();
+        for (const l of links) (byChapter.get(l.chapter) || byChapter.set(l.chapter, []).get(l.chapter)).push(l);
+        for (const [chapter, ls] of byChapter) {
+            const scenes = cuts[chapter]?.scenes;
+            if (!scenes?.length || comicIsSkipped(set, chapter)) continue;
+            for (const [y0, y1] of scenes) {
+                if (placed.some(p => compSame(p, { chapter, y0, y1 })) || added.some(p => compSame(p, { chapter, y0, y1 }))) continue;
+                // The longest quote inside the scene stands for it.
+                const l = ls.filter(x => x.a >= y0 && x.a <= y1).sort((x, y) => (y.quote || "").length - (x.quote || "").length)[0];
+                if (l) added.push({ chapter, y0, y1, url: l.url, line: l.line, quote: l.quote, novel: l.novel, sug: 1, fromLink: 1 });
+            }
+        }
+        if (added.length) {
+            compSetPlaced(compPlaced(set).concat(added), set);
+            try { actLog("comic", nt(added.length + " pictures placed from their links", "依連結放置了 " + added.length + " 張圖片"), "info", "comic.pics.fromlinks", { set, n: added.length }); } catch { /* fine */ }
+        }
+        return added.length;
+    }
+    let compFillSig = "";
+
+    // Pictures stay in the text whether or not the panel is open.
+    function compPicsTick() {
+        if (!st.active || !st.root) return;
+        if (compPicsOn()) {
+            const set = compActiveSet(), sig = navBook + "|" + set + "|" + GM_getValue(COMPANION_LINKS, "").length + "|" + GM_getValue(CUTS_KEY, "").length;
+            if (sig !== compFillSig) { compFillSig = sig; try { compFillFromLinks(set); } catch { /* fine */ } }
+        }
+        compPicsRender(false);
+        compSpreadTick();
+        compRememberTitles();
+    }
+
+    // R with the comic panel open: bring the picture back to where the novel is being read.
+    function compLocate() {
+        if (!comp.box || !comp.set) return;
+        comp.manual = false; comp.listManual = false;
+        if (compMode() === "follow") {
+            // Back to the comic chapter and place of the novel position, even when Follow is off.
+            const was = comp.follow;
+            comp.follow = true; comp.lastKey = "";
+            try { compFollow(true); } finally { comp.follow = was; }
+        } else { comp.expected = null; compGuessTick(); }
+        compRender();
+    }
+    function togglePicsInText() {
+        if (!comp.set) { setStatus(nt("No comic is linked to this book", "本書沒有連結漫畫")); return; }
+        if (compPicsOn()) compPickStop();
+        setSetting("companionPics", !compPicsOn(), { apply: false, then: () => { compPicsRender(true); comp.box && compRender(); } });
+        if (!compPicsOn()) { setStatus(nt("Comic pictures hidden", "已隱藏漫畫圖片")); return; }
+        // Pictures only appear where scenes have been placed, and scenes are found as the comic is read. Say which it is.
+        if (compMode() === "follow" && comp.meta && !comp.scenes) compScenesLoad();
+        setStatus(nt("Pictures in the text are on", "文字中的圖片已開啟"));
+        setTimeout(() => {
+            const n = document.querySelectorAll("#cnr-content .cc-fig").length;
+            setStatus(n ? nt(n + " comic pictures shown in the text", "已在文字中顯示 " + n + " 張漫畫圖片")
+                : nt("Pictures in the text are on, but none are placed yet. Switch the panel to Inline to place them.", "文字中的圖片已開啟，但尚未放置任何圖片。請將面板切換為「嵌入」以放置。"));
+        }, 250);
+    }
+
+    function compModeChanged() {
+        comp.lastKey = "";
+        comp.listManual = false;
+        if (compMode() === "inline") compScenesLoad(); else { compPickStop(); compFollow(true); }
+        comp.box && compRender();
+    }
+    function compSetMode(mode) {
+        if (compMode() === mode) return;
+        setSetting("companionMode", mode, { apply: false, then: compModeChanged });
+    }
+
+    // Choosing a paragraph: the click is taken before the reader sees it.
+    function compPickEvents() {
+        window.addEventListener("click", event => {
+            if (!comp.pick || !(event.target instanceof Element) || !event.target.closest("#cnr-content")) return;
+            event.preventDefault();
+            event.stopPropagation();
+            const paragraph = event.target.closest(".cnr-paragraph");
+            if (paragraph) compPickDone(paragraph);
+        }, true);
+        window.addEventListener("keydown", event => {
+            if (comp.pick && event.key === "Escape") { event.preventDefault(); event.stopPropagation(); compPickStop(); }
+        }, true);
+    }
+
+    // ---------- Searching the text of the pictures ----------
+
+    const compOcrCache = new Map();
+    async function compOcrBubbles(set, chapter) {
+        const key = set + "\n" + chapter;
+        if (!compOcrCache.has(key)) {
+            compOcrCache.set(key, compGet("/__visual/ocr?" + compPath(set, chapter)).then(ocr => compBubbles(ocr)).catch(() => { compOcrCache.delete(key); return []; }));
+        }
+        return compOcrCache.get(key);
+    }
+    // The comics that go with this book: the ones with links or pictures here, else the one last opened.
+    function compBookSets() {
+        const names = new Set([...Object.keys(compAll()[navBook] || {}), ...Object.keys(compPicsAll()[navBook] || {})]);
+        if (compState().set) names.add(compState().set);
+        if (comp.set) names.add(comp.set);
+        return [...names];
+    }
+    async function compEnsureList() {
+        if (comp.sets.length && Date.now() - (comp.listAt || 0) < 60000) return;
+        if (comp.listFailedAt && Date.now() - comp.listFailedAt < 30000) return;
+        await compRefreshList();
+        comp.listAt = Date.now();
+        comp.listFailedAt = comp.error ? Date.now() : 0;
+    }
+    const compSceneAt = (set, chapter, a) => (compCutsAll()[set]?.[chapter]?.scenes || []).findIndex(([y0, y1]) => a >= y0 && a <= y1);
+
+    async function compSearchHits(query) {
+        const needle = bsNorm(query);
+        if (!needle) return [];
+        await compEnsureList();
+        const hits = [];
+        for (const set of compBookSets()) {
+            const info = comp.sets.find(s => s.set === set);
+            for (const c of info?.chapters || []) {
+                if (c.ocr === null) continue; // the launcher says this chapter has not been read yet
+                for (const b of await compOcrBubbles(set, c.key)) {
+                    const at = b.text.toLowerCase().indexOf(query.toLowerCase());
+                    if (at >= 0 || bsNorm(b.text).includes(needle)) hits.push({ set, chapter: c.key, title: c.title, a: b.a, text: b.text, at });
+                    if (hits.length >= 120) return hits;
+                }
+            }
+        }
+        return hits;
+    }
+
+    // One result row, in the same look as a result of the reader's own search.
+    function compHitRow(hit, query, parent) {
+        const row = el("div");
+        row.className = "cnr-nav-row cc-hit";
+        const open = textButton(row, "", () => compShowComic(hit.set, hit.chapter, hit.a));
+        open.className = "cnr-nav-quote";
+        if (hit.at >= 0) open.append(document.createTextNode(hit.text.slice(0, hit.at)), el("mark", hit.text.slice(hit.at, hit.at + query.length)), document.createTextNode(hit.text.slice(hit.at + query.length)));
+        else open.textContent = hit.text;
+        const scene = compSceneAt(hit.set, hit.chapter, hit.a);
+        const placed = scene >= 0 ? compPlaced(hit.set).find(p => p.chapter === hit.chapter && hit.a >= p.y0 && hit.a <= p.y1) : null;
+        const meta = el("small", hit.title + (scene >= 0 ? " · " + nt("scene " + (scene + 1), "場景 " + (scene + 1)) : ""));
+        meta.className = "cc-hit-meta";
+        row.append(meta);
+        if (placed) {
+            const go = textButton(row, nt("Go to its place in the text", "前往文字中的位置"), () => compShow(placed), "quiet");
+            go.classList.add("cc-hit-go");
+        }
+        parent.append(row);
+    }
+
+    // The reader's search panel: the pictures' text under the matching sentences.
+    function compSearchHook(list, query) {
+        if (window.__cnrStandalone || !query || query.length < 1) return;
+        const token = list.dataset.ccQ = String(Math.random());
+        compSearchHits(query).then(hits => {
+            if (!hits.length || !list.isConnected || list.dataset.ccQ !== token) return;
+            list.append(el("h3", nt("Comic pictures", "漫畫圖片")));
+            for (const hit of hits.slice(0, 40)) compHitRow(hit, query, list);
+        }).catch(() => {});
+    }
+
+    // The panel's own search.
+    let compSearchTimer = 0;
+    function compPanelSearch(query) {
+        comp.query = query;
+        clearTimeout(compSearchTimer);
+        comp.searching = !!query.trim();
+        compRender();
+        if (!comp.searching) return;
+        compSearchTimer = setTimeout(async () => {
+            const token = comp.queryToken = Math.random();
+            const hits = await compSearchHits(query.trim());
+            if (token !== comp.queryToken || !comp.box) return;
+            comp.hits = { query: query.trim(), hits };
+            compRender();
+        }, 220);
+    }
+    function compResultsRender() {
+        const box = comp.resultsBox;
+        if (!box) return;
+        box.hidden = !comp.searching;
+        if (!comp.searching) return;
+        const found = comp.hits && comp.hits.query === comp.query.trim() ? comp.hits : null;
+        const key = JSON.stringify([comp.query, found?.hits?.length, comp.set]);
+        if (box.dataset.key === key) return;
+        box.dataset.key = key;
+        box.replaceChildren();
+        if (!found) return void box.append(Object.assign(el("p", nt("Searching…", "搜尋中…")), { className: "cnr-nav-meta" }));
+        if (!found.hits.length) return void box.append(Object.assign(el("p", nt("No picture text matches. Only chapters whose pictures have been read can be searched (use Find places or Auto-link first).", "沒有相符的圖片文字。只有已讀取圖片文字的章節可搜尋（請先使用「尋找位置」或「自動連結」）。")), { className: "cnr-nav-meta" }));
+        box.append(Object.assign(el("p", nt(found.hits.length + (found.hits.length === 1 ? " match" : " matches") + " in the pictures", "圖片文字中有 " + found.hits.length + " 處相符")), { className: "cnr-nav-meta" }));
+        for (const hit of found.hits) compHitRow(hit, found.query, box);
+    }
+
+    // Open a comic place from anywhere (a search result, Ctrl+K): the panel opens on that chapter at that place.
+    async function compShowComic(set, chapter, a) {
+        if (!comp.box) { compSave({ on: true }); compMount(); window.dispatchEvent(new Event("resize")); }
+        await comp.ready;
+        comp.searching = false;
+        comp.query = "";
+        if (comp.box) comp.box.querySelector("#cc-q").value = "";
+        if (set !== comp.set || chapter !== comp.chapter) { comp.set = set; await compOpenChapter(chapter); }
+        if (compMode() === "inline") {
+            if (!comp.scenes) await compScenesLoad();
+            const i = comp.scenes ? comp.scenes.findIndex(([y0, y1]) => a >= y0 && a <= y1) : -1;
+            comp.focusScene = i >= 0 ? i : undefined;
+            comp.scenesBox.dataset.key = "";
+        } else {
+            comp.manual = true;
+            compScrollTo(compAtoY(a), "auto");
+        }
+        compRender();
+    }
+
+    function compSearchOpen(query) {
+        if (!comp.box) { compSave({ on: true }); compMount(); window.dispatchEvent(new Event("resize")); }
+        comp.ready.then(() => {
+            comp.searchOpen = true;
+            const input = comp.box?.querySelector("#cc-q");
+            if (input) { input.value = query; compPanelSearch(query); input.focus(); }
+        });
+    }
+
+    // ---------- Commands (Ctrl+K and the like) ----------
+
+    // Runs after the panel is open and its comic chapter has been read.
+    async function compWith(run) {
+        if (!comp.box) { compSave({ on: true }); compMount(); window.dispatchEvent(new Event("resize")); }
+        await comp.ready;
+        run();
+    }
+    function compCommands() {
+        return [
+            { label: nt("Comic pictures: open or close the panel", "漫畫配圖：開啟／關閉面板"), run: toggleCompanion },
+            { label: nt("Comic pictures: show beside the text", "漫畫配圖：並排顯示"), run: () => compWith(() => compSetMode("follow")) },
+            { label: nt("Comic pictures: place scenes in the text", "漫畫配圖：嵌入文字"), run: () => compWith(() => compSetMode("inline")) },
+            { label: nt("Comic pictures: find places for the scenes", "漫畫配圖：尋找場景位置"), run: () => compWith(() => { compSetMode("inline"); compSuggest(false); }) },
+            { label: nt("Comic pictures: keep all suggestions", "漫畫配圖：全部採用建議"), run: () => compWith(compKeepAll) },
+            { label: nt("Comic pictures: auto-link this chapter", "漫畫配圖：自動連結本章"), run: () => compWith(() => { compSetMode("follow"); compAuto(false); }) },
+            { label: nt("Comic pictures: show or hide in the text", "漫畫配圖：顯示／隱藏文字中的圖片"), run: togglePicsInText },
+            { label: nt("Comic pictures: search the picture text", "漫畫配圖：搜尋圖片文字"), run: () => compSearchOpen("") },
+            { label: nt("Comic pictures: match every comic chapter", "漫畫配圖：比對所有漫畫章節"), run: () => compWith(compMatchAll) },
+            { label: nt("Comic pictures: overview of the comic chapters", "漫畫配圖：漫畫章節總覽"), run: () => compWith(() => { if (!comp.overview) compOverviewToggle(); }) }
+        ];
+    }
+
+
+    // =====================================
+    // Comic pictures: matching every comic chapter at once
+    // =====================================
+    // Goes through the comic chapters in the launcher in order. For each: its pictures are read (OCR) if they were not, it is
+    // cut into scenes if it was not, and its text is matched with the novel chapters where it should be: from where the
+    // previous comic chapter ended, a few novel chapters on. Novel chapters that are not loaded in the reader are downloaded
+    // for this (only their text is kept, in memory) and split into sentences exactly the way the reader splits them, so the
+    // links and pictures land on the right sentence when you get there. Your own links and placed pictures are kept.
+
+    const COMP_ALL_WINDOW = 6;   // novel chapters looked at for one comic chapter
+    const compAllState = { running: false, stop: false, novel: new Map(), next: new Map() };
+
+    // ---------- Novel text that may not be loaded ----------
+
+    function compSentencesOf(paragraphs) {
+        const out = [];
+        for (const raw of paragraphs) {
+            const original = filterReaderText(raw || "");
+            if (!original) continue;
+            for (const text of groupText(original)) if (!isEllipsisOnly(text)) out.push(text);
+        }
+        return out;
+    }
+    // A novel chapter's sentences (as the reader numbers them) and the address of the chapter after it.
+    async function compNovelChapter(url) {
+        const section = [...document.querySelectorAll("#cnr-content .cnr-chapter")].find(s => s.dataset.url === url);
+        const cached = compAllState.novel.get(url);
+        if (section) {
+            const sentences = [...section.querySelectorAll(".cnr-sentence")].map(e => e.textContent.trim());
+            const title = section.querySelector("h2")?.textContent?.trim() || cached?.title || "";
+            const following = section.nextElementSibling?.classList?.contains("cnr-chapter") ? section.nextElementSibling.dataset.url : null;
+            const next = following || cached?.next || compAllState.next.get(url) || (await compNovelFetch(url))?.next || null;
+            return { url, title, sentences, next };
+        }
+        if (cached) return cached;
+        return compNovelFetch(url);
+    }
+    async function compNovelFetch(url) {
+        try {
+            const doc = new DOMParser().parseFromString((await http(url).promise).responseText, "text/html");
+            try { navCollect(doc, url); } catch { /* contents are a nicety */ }
+            const chapter = parseChapter(doc, url);
+            const got = { url, title: chapter.title, sentences: compSentencesOf(chapter.paragraphs), next: chapter.next || null };
+            actLog("reader", nt("Downloaded the novel text of ", "已下載小說文字：") + chapter.title, "debug", "novel.fetch", { url, sentences: got.sentences.length });
+            compAllState.novel.set(url, got);
+            compAllState.next.set(url, got.next);
+            try { navCatalog.set(url, chapter.title); } catch { /* fine */ }
+            compAllRememberTitle(url, chapter.title);
+            await new Promise(r => setTimeout(r, 250));  // gently, one page at a time
+            return got;
+        } catch { return null; }
+    }
+    function compAllRememberTitle(url, title) {
+        try {
+            const titles = JSON.parse(GM_getValue("cnr-companion-titles-v1", "{}")) || {};
+            if (title && titles[url] !== title) { titles[url] = String(title).slice(0, 80); GM_setValue("cnr-companion-titles-v1", JSON.stringify(titles)); }
+        } catch { /* fine */ }
+    }
+
+    // ---------- Matching against any list of sentences ----------
+
+    const compTok = item => item.tok || (item.tok = bsTokens(item.text));
+    const compBagKey = x => (cfg.biliPinyin !== false ? x.p : x.c);
+    function compBagOf(item) {
+        if (!item.bag) { const m = new Map(); for (const x of compTok(item)) m.set(compBagKey(x), (m.get(compBagKey(x)) || 0) + 1); item.bag = m; }
+        return item.bag;
+    }
+    function compReachIn(q, a, b) {
+        const left = new Map(a ? compBagOf(a) : []);
+        if (b) for (const [k, n] of compBagOf(b)) left.set(k, (left.get(k) || 0) + n);
+        let cost = 0;
+        for (const x of q) { const k = compBagKey(x), n = left.get(k); if (n > 0) left.set(k, n - 1); else cost += bsGap(x); }
+        return 1 - cost / q.length;
+    }
+    // corpus: [{ text, url, line }] in book order.
+    async function compCandidatesIn(ocr, corpus) {
+        const need = ocr.engine === "tesseract" ? 0.8 : 0.7;
+        const bubbles = compBubbles(ocr).filter(b => bsNorm(b.text).length >= 4 && !COMP_END_RE.test(b.text));
+        const nodes = [];
+        for (let b = 0; b < bubbles.length; b++) {
+            if (compAllState.stop) break;
+            const q = bsMemoTokens(bubbles[b].text);
+            const hits = [];
+            for (let i = 0; i < corpus.length; i++) {
+                if (!corpus[i].text || compReachIn(q, corpus[i], corpus[i + 1]) < 0.5) continue;
+                const own = compTok(corpus[i]);
+                if (!own.length) continue;
+                let score = bsScore(q, own);
+                const cross = bsScore(q, own.concat(corpus[i + 1] ? compTok(corpus[i + 1]) : []));
+                if (cross > score + 0.08 && score >= 0.35) score = cross - 0.04;
+                if (score >= need) hits.push({ i, score });
+            }
+            hits.sort((x, y) => y.score - x.score);
+            for (const h of hits.slice(0, 3)) nodes.push({ b, i: h.i, a: bubbles[b].a, score: h.score, ql: q.length, w: h.score * (0.5 + 0.5 * Math.min(1, q.length / 10)) });
+            if (b % 10 === 9) await compPause();
+        }
+        return { nodes, bubbles: bubbles.length, need };
+    }
+    // The best run of matches that goes down the strips and forward through the novel at the same time.
+    async function compChainOf(nodes) {
+        const best = new Array(nodes.length), from = new Array(nodes.length).fill(-1);
+        let top = -1;
+        for (let j = 0; j < nodes.length; j++) {
+            best[j] = nodes[j].w;
+            for (let k = 0; k < j; k++) {
+                if (nodes[k].b !== nodes[j].b && nodes[k].i <= nodes[j].i && nodes[k].a <= nodes[j].a && best[k] + nodes[j].w > best[j]) { best[j] = best[k] + nodes[j].w; from[j] = k; }
+            }
+            if (top < 0 || best[j] > best[top]) top = j;
+            if (j % 200 === 199) await compPause();
+        }
+        const chain = [];
+        for (let j = top; j >= 0; j = from[j]) chain.push(nodes[j]);
+        return chain.reverse();
+    }
+
+    // ---------- One comic chapter ----------
+
+    async function compAllOcr(set, chapter, say) {
+        const query = compPath(set, chapter);
+        let s = await compGet("/__visual/ocr-status?" + query);
+        if (!(s.ready && s.state !== "running")) {
+            if (s.state !== "running") {
+                const job = await compPost("/__visual/ocr?" + query);
+                if (job.state === "error") throw Error(job.error === "noengine" ? nt("No reader of pictures is installed (see the setup note).", "尚未安裝圖片文字讀取器。") : job.error);
+            }
+            for (;;) {
+                if (compAllState.stop) return null;
+                await new Promise(r => setTimeout(r, 1500));
+                s = await compGet("/__visual/ocr-status?" + query);
+                if (s.state === "running") { say(nt("reading its pictures " + s.done + " of " + s.total, "讀取圖片 " + s.done + " / " + s.total)); continue; }
+                if (s.state === "error") throw Error(s.error || nt("The pictures could not be read.", "無法讀取圖片文字。"));
+                break;
+            }
+        }
+        return compOcrSeen(set, chapter, await compGet("/__visual/ocr?" + query));
+    }
+    async function compAllScenes(set, chapter, say) {
+        const saved = compCutsAll()[set]?.[chapter];
+        if (saved?.scenes?.length) return saved.scenes;
+        const meta = await compGet("/__visual/meta?" + query_(set, chapter));
+        const data = await compAnalyse(set, chapter, meta, (i, n) => say(nt("finding its scenes " + (i + 1) + " of " + n, "切分場景 " + (i + 1) + " / " + n)));
+        const scenes = compCut(data);
+        const all = compCutsAll();
+        all[set] = { ...(all[set] || {}), [chapter]: { scenes, time: Date.now() } };
+        GM_setValue(CUTS_KEY, JSON.stringify(all));
+        return scenes;
+    }
+    const query_ = (set, chapter) => compPath(set, chapter);
+
+    // ---------- The whole comic ----------
+
+    async function compMatchAll() {
+        if (compAllState.running) { compAllState.stop = true; compNote(nt("Stopping after this step…", "將在此步驟後停止…")); return; }
+        if (!comp.box || !comp.set) return setStatus(nt("Open the comic pictures panel first", "請先開啟漫畫配圖面板"));
+        const list = compChapters().slice();
+        const left = list.filter(c => !compMatched(comp.set, c.key));
+        if (!left.length) return compNote(nt("Every comic chapter is matched already. To redo them, use \u201cMatch all again\u201d under More.", "所有漫畫章節都已比對。如要重新比對，請用「更多」中的「全部重新比對」。"));
+        return compMatchRun(left, false);
+    }
+    async function compMatchAllAgain() {
+        if (compAllState.running) { compAllState.stop = true; return; }
+        if (!comp.box || !comp.set) return setStatus(nt("Open the comic pictures panel first", "請先開啟漫畫配圖面板"));
+        return compMatchRun(compChapters().slice(), false);
+    }
+    // Is a comic chapter matched already (automatic links or suggested pictures in this book)?
+    // A comic chapter that was matched and found nothing (the comic's own extra, or a part the novel does not have) counts as
+    // done too, so "match the rest" does not try it again and again.
+    const TRIED_KEY = "cnr-companion-tried-v1";
+    const compTriedAll = () => { try { return JSON.parse(GM_getValue(TRIED_KEY, "{}")) || {}; } catch { return {}; } };
+    function compMarkTried(set, key) {
+        const all = compTriedAll();
+        all[navBook] = all[navBook] || {};
+        all[navBook][set] = { ...(all[navBook][set] || {}), [key]: Date.now() };
+        GM_setValue(TRIED_KEY, JSON.stringify(all));
+    }
+    // One answer for "is this comic chapter matched", used by the panel's Info page and the Downloads tab alike:
+    // "yes" (it has links or pictures), "none" (matched, and nothing in the novel fits it), or "" (not matched yet).
+    function compMatchState(set, key) {
+        if ((compAll()[navBook]?.[set] || []).some(l => l.chapter === key) || (compPicsAll()[navBook]?.[set] || []).some(p => p.chapter === key)) return "yes";
+        return compTriedAll()[navBook]?.[set]?.[key] ? "none" : "";
+    }
+    const compMatched = (set, key) => (compAll()[navBook]?.[set] || []).some(l => l.chapter === key) || (compPicsAll()[navBook]?.[set] || []).some(p => p.chapter === key) || !!compTriedAll()[navBook]?.[set]?.[key];
+    // In the background: the comic chapter in use and the next ones (as many as the slider says) that are not matched yet.
+    function compMatchAheadTick() {
+        const ahead = Number.isFinite(cfg.companionMatchAhead) ? cfg.companionMatchAhead : 3;
+        if (!ahead || compAllState.running || !comp.box || !comp.meta || comp.busy || comp.hunting || cfg.companionAutoLink === false) return;
+        const set = comp.set, list = compChapters();
+        const at = list.findIndex(c => c.key === comp.chapter);
+        if (at < 0) return;
+        const tried = compAllState.tried || (compAllState.tried = new Set());
+        const todo = list.slice(at, at + 1 + ahead).filter(c => !compMatched(set, c.key) && !tried.has(set + "|" + c.key));
+        if (!todo.length) return;
+        todo.forEach(c => tried.add(set + "|" + c.key));
+        // Start from the end of the chapter before the first one to do.
+        const i = list.indexOf(todo[0]);
+        compMatchRun(list.slice(i, list.indexOf(todo[todo.length - 1]) + 1).filter(c => !compMatched(set, c.key) || c === todo[0]), true, list[i - 1]?.key);
+    }
+
+    async function compMatchRun(chapters, quiet, before) {
+        if (compAllState.running) return;
+        const set = comp.set;
+        if (!chapters.length) return compNote(nt("No comic chapters in the launcher yet.", "啟動程式中還沒有漫畫章節。"));
+        // Linking that is already going on finishes first.
+        for (let i = 0; comp.busy && i < 600; i++) await new Promise(r => setTimeout(r, 200));
+        if (comp.busy || compAllState.running) return;
+        // Where the novel starts for the comic: the novel chapter of its earliest link or picture, else the first one loaded.
+        const global = compGlobal();
+        const firstLoaded = document.querySelector("#cnr-content .cnr-chapter")?.dataset.url;
+        const earliestOf = key => {
+            const xs = [...(compAll()[navBook]?.[set] || []), ...(compPicsAll()[navBook]?.[set] || [])].filter(x => x.chapter === key);
+            xs.sort((p, q) => (global.get(p.url) ?? 1e9) + p.line - ((global.get(q.url) ?? 1e9) + q.line));
+            return xs[0]?.url;
+        };
+        const lastOf = key => {
+            const xs = [...(compAll()[navBook]?.[set] || []), ...(compPicsAll()[navBook]?.[set] || [])].filter(x => x.chapter === key);
+            xs.sort((p, q) => (global.get(q.url) ?? -1) + q.line - ((global.get(p.url) ?? -1) + p.line));
+            return xs[0]?.url;
+        };
+        // Reading ahead starts one loaded chapter before the reading place, since a comic chapter often begins a little earlier.
+        const fromPosition = () => {
+            const at = compPosition()?.url, secs = [...document.querySelectorAll("#cnr-content .cnr-chapter")].map(x => x.dataset.url);
+            const i = secs.indexOf(at);
+            return i > 0 ? secs[i - 1] : at;
+        };
+        let start = earliestOf(chapters[0].key) || (before && lastOf(before)) || (quiet && fromPosition()) || firstLoaded;
+        if (!start) return compNote(nt("Open the novel in the reader first.", "請先在閱讀器中開啟小說。"));
+        compAllState.running = true; compAllState.stop = false;
+        comp.hunting = true; comp.busy = true;  // keeps moving on, linking and reading ahead out of the way
+        const head = quiet ? nt("Matching ahead: ", "預先比對：") : nt("Matching every comic chapter: ", "比對所有漫畫章節：");
+        const order = [start];
+        const urlAt = async i => {
+            while (order.length <= i) {
+                const last = await compNovelChapter(order[order.length - 1]);
+                if (!last?.next || order.includes(last.next)) return null;
+                order.push(last.next);
+            }
+            return order[i];
+        };
+        let from = 0, done = 0, linked = 0, placedAll = 0;
+        const summary = [], processed = new Set(), full = compChapters();
+        try {
+            for (let k = 0; k < chapters.length && !compAllState.stop && comp.set === set; k++) {
+                const c = chapters[k];
+                compAllState.current = c.key;
+                // After a chapter that was matched before (and skipped now), start where that one ended.
+                const prev = full[full.findIndex(x => x.key === c.key) - 1];
+                if (k && prev && !processed.has(prev.key) && compMatched(set, prev.key)) {
+                    const u = lastOf(prev.key);
+                    if (u) { order.length = 0; order.push(u); from = 0; }
+                }
+                processed.add(c.key);
+                const say = what => { comp.allNote = head + c.title + nt(" (" + (k + 1) + " of " + chapters.length + "), ", "（" + (k + 1) + " / " + chapters.length + "），") + what; comp.box && compRender(); };
+                // For the Activity panel: which comic chapter, and which step of it.
+                const t0 = Date.now();
+                compAllState.at = k; compAllState.count = chapters.length; compAllState.title = c.title; compAllState.quiet = quiet; compAllState.set = set;
+                compAllState.stage = "read";
+                say(nt("starting", "開始"));
+                const ocr = await compAllOcr(set, c.key, say);
+                if (!ocr || compAllState.stop) break;
+                let scenes = null;
+                compAllState.stage = "scenes";
+                try { scenes = await compAllScenes(set, c.key, say); } catch { /* links still work without scenes */ }
+                if (compAllState.stop) break;
+                compAllState.stage = "novel";
+                // The novel text for this comic chapter.
+                const corpus = [];
+                for (let n = from; n < from + COMP_ALL_WINDOW; n++) {
+                    const url = await urlAt(n);
+                    if (!url) break;
+                    say(nt("loading novel text (" + (n - from + 1) + " of " + COMP_ALL_WINDOW + ")", "載入小說文字（" + (n - from + 1) + " / " + COMP_ALL_WINDOW + "）"));
+                    const ch = await compNovelChapter(url);
+                    if (!ch) break;
+                    ch.sentences.forEach((text, line) => corpus.push({ text, url, line, n }));
+                }
+                say(nt("matching the text", "比對文字"));
+                compAllState.stage = "match";
+                const { nodes, need } = await compCandidatesIn(ocr, corpus);
+                if (compAllState.stop) break;
+                const chain = await compChainOf(nodes);
+                // Links.
+                const links = new Map();
+                for (const node of chain) {
+                    const s = corpus[node.i];
+                    const key = s.url + "#" + s.line;
+                    if (!links.has(key)) links.set(key, { url: s.url, line: s.line, quote: s.text.slice(0, 30), novel: compNovelTitle(s.url) || compAllState.novel.get(s.url)?.title || "", chapter: c.key, a: Math.round(node.a * 1e4) / 1e4, auto: 1 });
+                }
+                const keepLinks = (compAll()[navBook]?.[set] || []).filter(l => !(l.auto && l.chapter === c.key));
+                const all = compAll();
+                all[navBook] = { ...(all[navBook] || {}), [set]: keepLinks.concat([...links.values()]) };
+                GM_setValue(COMPANION_LINKS, JSON.stringify(all));
+                // Pictures in the text: each scene after the sentence its best match points to.
+                let placed = 0;
+                if (scenes) {
+                    const mine = compPlaced(set);
+                    const keep = mine.filter(p => !(p.chapter === c.key && p.sug));
+                    const added = [];
+                    for (const [y0, y1] of scenes) {
+                        if (keep.some(p => compSame(p, { chapter: c.key, y0, y1 }))) continue;
+                        const inside = chain.filter(n => n.a >= y0 && n.a <= y1 && n.ql >= 6 && n.score >= need).sort((x, y) => y.w - x.w)[0];
+                        if (!inside) continue;
+                        const s = corpus[inside.i];
+                        added.push({ chapter: c.key, y0, y1, url: s.url, line: s.line, quote: s.text.slice(0, 30), novel: compNovelTitle(s.url) || compAllState.novel.get(s.url)?.title || "", sug: 1 });
+                    }
+                    compSetPlaced(keep.concat(added), set);
+                    placed = added.length;
+                }
+                linked += links.size; placedAll += placed; done++;
+                compMarkTried(set, c.key);
+                // The next comic chapter starts around where this one ended.
+                const last = chain[chain.length - 1];
+                if (last) from = corpus[last.i].n;
+                const range = chain.length ? [...new Set(chain.map(n => corpus[n.i].url))].map(u => compNovelTitle(u) || compAllState.novel.get(u)?.title || "?") : [];
+                summary.push(c.title + ": " + (range.length ? range[0] + (range.length > 1 ? " – " + range[range.length - 1] : "") : nt("no match", "無對應")));
+                const weak = scenes ? scenes.length - placed - (compPlaced(set).filter(p => p.chapter === c.key && !p.sug).length) : 0;
+                actLog("comic", range.length ? nt("Matched " + c.title + ": " + links.size + " links, " + placed + " pictures · " + range[0] + (range.length > 1 ? " – " + range[range.length - 1] : ""), "已比對 " + c.title + "：連結 " + links.size + " 個，圖片 " + placed + " 張 · " + range[0] + (range.length > 1 ? " – " + range[range.length - 1] : "")) : nt("Matched " + c.title + ": nothing in the novel fits it", "已比對 " + c.title + "：小說中沒有對應"),
+                    range.length ? "info" : "warn", "comic.match.done", { set, chapter: c.key, links: links.size, pictures: placed, scenes: scenes?.length ?? 0, unplaced: Math.max(0, weak), novel: range.length, ms: Date.now() - t0 });
+                compPicsRender(true);
+                if (downloads.tab === "comic") downloadsRefresh();
+            }
+        } catch (e) {
+            compNote(nt("Matching stopped: ", "比對中止：") + (e.message || e));
+        } finally {
+            compAllState.running = false; compAllState.current = ""; compAllState.stage = ""; comp.hunting = false; comp.busy = false; comp.workNote = ""; comp.allNote = "";
+            comp.lastKey = "";
+            compRefreshList().then(() => { comp.listAt = Date.now(); compRender(); });
+        }
+        if (quiet) {
+            comp.huntNote = nt("Matched ahead: ", "已預先比對：") + summary.join(" · ");
+            return comp.box && compRender();
+        }
+        comp.huntNote = nt("Matched " + done + " of " + chapters.length + " comic chapters: " + linked + " links, " + placedAll + " pictures suggested.", "已比對 " + done + " / " + chapters.length + " 個漫畫章節：連結 " + linked + " 個，建議圖片 " + placedAll + " 張。");
+        compNote(nt("Matched " + done + " of " + chapters.length + " comic chapters: " + linked + " links, " + placedAll + " pictures suggested.\n", "已比對 " + done + " / " + chapters.length + " 個漫畫章節：連結 " + linked + " 個，建議圖片 " + placedAll + " 張。\n") + summary.join("\n"));
+    }
+
+    // ---------- Telling the reader that pictures for this part are still on their way ----------
+    // When you read faster than the comic is read and matched, a small note at the top of the reader says so.
+    function compWaitTick() {
+        const work = compAllState.running ? comp.allNote : (comp.hunting || comp.busy) ? (comp.workNote || comp.note) : comp.pre ? comp.preNote : "";
+        let show = false;
+        if (work && st.active && st.root) {
+            const pos = compPosition();
+            const gap = pos ? compGap(pos, comp.set || compActiveSet()) : null;
+            show = !!pos && (gap === null || gap > 15);
+        }
+        let pill = document.getElementById("cc-waitpill");
+        if (!show) { pill?.remove(); return; }
+        if (!pill) {
+            pill = el("div");
+            pill.id = "cc-waitpill";
+            pill.className = "cx-ui";
+            pill.setAttribute("role", "status");
+            (st.root || document.body).append(pill);
+        }
+        const text = nt("Comic pictures for this part are still being prepared · ", "此處的漫畫圖片仍在準備中 · ") + (work || "");
+        if (pill.textContent !== text) pill.textContent = text;
+    }
+
+    // ---------- Overview: what each comic chapter has (read, scenes, matched, where in the novel) ----------
+    function compOverviewData() {
+        const set = comp.set, list = compChaptersAll();
+        const cuts = compCutsAll()[set] || {};
+        const links = compAll()[navBook]?.[set] || [], pics = compPicsAll()[navBook]?.[set] || [];
+        let order = [];
+        try { order = [...navCatalog.keys()]; } catch { /* none */ }
+        const rank = u => { const i = order.indexOf(u); return i < 0 ? 1e9 : i; };
+        return list.map(c => {
+            const l = links.filter(x => x.chapter === c.key), p = pics.filter(x => x.chapter === c.key);
+            const scenes = cuts[c.key]?.scenes?.length || 0;
+            const urls = [...new Set([...l, ...p].map(x => x.url))].sort((a, b) => rank(a) - rank(b));
+            const running = compAllState.current === c.key || comp.pre?.key === c.key;
+            const perUrl = new Map(urls.map(u => [u, p.filter(x => x.url === u).length]));
+            return { c, skipped: comicIsSkipped(set, c.key), read: !!c.ocr, engine: c.ocr, scenes, links: l.length, mine: l.filter(x => !x.auto).length, pics: p.length, kept: p.filter(x => !x.sug).length, urls, perUrl, running, matched: l.length > 0 || p.length > 0 };
+        });
+    }
+    function compOverviewRender() {
+        if (!comp.overviewBox) return;
+        comp.overviewBox.hidden = !comp.overview;
+        if (!comp.overview) return;
+        const box = comp.overviewDyn;
+        const rows = compOverviewData();
+        const at = rows.findIndex(r => r.c.key === comp.chapter);
+        const ahead = Number.isFinite(cfg.companionMatchAhead) ? cfg.companionMatchAhead : 3;
+        const key = JSON.stringify([rows.map(r => [r.c.key, r.skipped, r.read, r.scenes, r.links, r.pics, r.urls.length, r.running]), at, ahead, comp.overviewStart, comp.allNote ? 1 : 0]);
+        // The alignment of the chapter in use redraws on its own (it follows your reading place).
+        if (comp.alignBox) {
+            const pos = compPosition();
+            const akey = JSON.stringify([comp.set, comp.chapter, comp.alignChapter, GM_getValue(COMPANION_LINKS, "").length, GM_getValue("cnr-companion-pics-v1", "").length, (compAll()[navBook]?.[comp.set] || []).filter(l => l.chapter === comp.chapter).length, (compPicsAll()[navBook]?.[comp.set] || []).filter(p => p.chapter === comp.chapter).map(p => p.url + p.line + (p.sug ? 1 : 0)).join(), pos ? pos.url + ":" + Math.round(pos.line / 3) : "", Math.round((comp.scroller?.scrollTop || 0) / 40), document.querySelectorAll("#cnr-content .cnr-chapter").length]);
+            if (comp.alignBox.dataset.key !== akey) { comp.alignBox.dataset.key = akey; compAlignRender(comp.alignBox); }
+        }
+        if (box.dataset.key === key) return;
+        box.dataset.key = key;
+        box.replaceChildren();
+        const span = 40, count = rows.length;
+        if (comp.overviewStart === undefined) comp.overviewStart = Math.max(0, Math.min(count - span, at - 2));
+        const start = Math.max(0, Math.min(Math.max(0, count - span), comp.overviewStart));
+        const shown = rows.slice(start, start + span);
+        const head = el("div");
+        head.className = "cx-dl-pager";
+        const prev = textButton(head, "‹", () => { comp.overviewStart = Math.max(0, start - span); compOverviewRender(); }, "chip");
+        head.append(Object.assign(el("div", nt("Comic chapters " + (start + 1) + "–" + (start + shown.length) + " of " + count, "漫畫章節 " + (start + 1) + "–" + (start + shown.length) + " / " + count)), { className: "cx-dl-range" }));
+        const next = textButton(head, "›", () => { comp.overviewStart = start + span; compOverviewRender(); }, "chip");
+        prev.disabled = start <= 0; next.disabled = start + span >= count;
+        const lanes = el("div");
+        lanes.className = "cx-dl-lanes cc-ov-lanes";
+        const lane = (cls, name, paint) => {
+            const row = el("div");
+            row.className = "cx-dl-lane " + cls;
+            row.append(el("b", name));
+            const strip = el("div");
+            strip.className = "cx-dl-cells";
+            shown.forEach((r, i) => { const cell = el("i"); paint(cell, r, start + i); cell.title = r.c.title; cell.addEventListener("click", () => compOverviewOpen(r)); strip.append(cell); });
+            row.append(strip);
+            lanes.append(row);
+        };
+        const skippedCell = (cell, r) => { if (r.skipped) { cell.classList.add("skipped"); return true; } return false; };
+        lane("cc-ov-read", nt("Text", "文字"), (cell, r) => { if (skippedCell(cell, r)) return; if (r.read) cell.className = "all"; else if (r.running) { cell.className = "some"; cell.style.setProperty("--f", .5); } });
+        lane("cc-ov-scenes", nt("Scenes", "場景"), (cell, r) => { if (skippedCell(cell, r)) return; if (r.scenes) cell.className = "all"; });
+        lane("cc-ov-match", nt("Matched", "已比對"), (cell, r) => {
+            if (skippedCell(cell, r)) return;
+            if (!r.matched && compMatchState(comp.set, r.c.key) === "none") { cell.className = "nomatch"; cell.title = r.c.title + nt(" (matched: nothing in the novel fits it)", "（已比對：小說中沒有對應）"); return; }
+            if (!r.matched) { if (r.running) { cell.className = "some"; cell.style.setProperty("--f", .3); } return; }
+            const f = r.scenes ? Math.min(1, r.pics / r.scenes) : 1;
+            cell.className = r.links || f >= 0.999 ? "all" : "some";
+            if (cell.className === "some") cell.style.setProperty("--f", f);
+        });
+        lane("cc-ov-here", nt("Now", "目前"), (cell, r, i) => {
+            if (i === at) cell.classList.add("here");
+            if (at >= 0 && i > at && i <= at + ahead) cell.classList.add("ahead");
+        });
+        const ruler = el("div");
+        ruler.className = "cx-dl-ruler";
+        ruler.append(el("span", String(start + 1)), el("span", String(start + shown.length)));
+        const legend = el("div");
+        legend.className = "cx-dl-legend cc-ov-legend";
+        for (const [cls, text] of [["read", nt("Text read", "文字已讀取")], ["scenes", nt("Scenes cut", "已切分場景")], ["match", nt("Matched", "已比對")], ["", nt("Not yet", "尚未")], ["here", nt("In use now", "目前使用")], ["nomatch", nt("No match", "無對應")], ["ahead", nt("Matched ahead", "預先比對範圍")], ["skip", nt("Skipped", "已略過")]]) { const sp = el("span", text); sp.className = cls; legend.append(sp); }
+        const card = el("section");
+        card.className = "cc-card cc-ov-card";
+        card.append(el("h3", nt("Comic chapters", "漫畫章節")));
+        card.append(head, lanes, ruler, legend);
+        // One line per comic chapter: where it went in the novel, and how much.
+        const list = el("div");
+        list.className = "cc-ov-list";
+        for (const r of shown) {
+            const row = el("div");
+            row.setAttribute("role", "button");
+            row.tabIndex = 0;
+            row.className = "cc-ov-row" + (r.c.key === comp.chapter ? " is-here" : "") + (r.skipped ? " is-skipped" : "");
+            // Where its pictures are, novel chapter by novel chapter: "009 激戰 ×4 · 010 夜梟 ×1".
+            const where = r.skipped ? nt("skipped: left out of matching and the panel", "已略過：不參與比對，也不在面板中顯示") : r.urls.length ? r.urls.map(u => (compNovelTitle(u) || "?") + (r.perUrl.get(u) ? " ×" + r.perUrl.get(u) : "")).join(" · ") : r.running ? nt("working on it…", "處理中…") : r.read ? nt("no match", "無對應") : nt("not read yet", "尚未讀取");
+            const t = el("span", r.c.title);
+            t.className = "cc-ov-t";
+            const w = el("span", where);
+            w.className = "cc-ov-w" + (r.urls.length ? "" : " is-none");
+            w.title = where;
+            const n = el("span", r.matched ? nt(r.links + " links · " + r.pics + " pictures", r.links + " 連結 · " + r.pics + " 圖片") : "");
+            n.className = "cc-ov-n";
+            // Skip a chapter that is not part of the story (a preview, a notice), or use it again.
+            const skip = el("button", r.skipped ? nt("Use", "使用") : nt("Skip", "略過"));
+            skip.type = "button";
+            skip.className = "cc-ov-skip";
+            skip.title = r.skipped ? nt("Use this comic chapter again", "重新使用此漫畫章節") : nt("Leave this comic chapter out: not matched, not shown, its pictures hidden from the text", "略過此漫畫章節：不比對、不顯示，文字中的圖片也隱藏");
+            skip.addEventListener("click", e => { e.stopPropagation(); comicToggleSkip(comp.set, r.c.key); box.dataset.key = ""; compOverviewRender(); });
+            row.append(t, w, n, skip);
+            row.addEventListener("click", () => { if (!r.skipped) compOverviewOpen(r); });
+            list.append(row);
+        }
+        box.append(card, list);
+    }
+    async function compOverviewOpen(r) {
+        comp.overview = false;
+        comp.manual = true; comp.picked = Date.now(); comp.huntNote = "";
+        await compOpenChapter(r.c.key);
+        compRender();
+    }
+    function compOverviewToggle() {
+        comp.overview = !comp.overview;
+        if (comp.overview) { comp.searching = false; comp.searchOpen = false; comp.overviewStart = undefined; compRefreshList().then(() => { comp.listAt = Date.now(); compRender(); }); }
+        compRender();
+    }
+
+    // ---------- Alignment: how the comic chapter in use lines up with the novel ----------
+    // Top: the comic chapter from its start to its end, its scenes as blocks (green when placed in the text, outlined when only
+    // suggested). Bottom: the novel chapters it reaches. A line joins each link (blue automatic, orange yours) and each
+    // picture (green) to its sentence. Lines that cross are matches out of order: the first place to look when something is
+    // off. A tap on a line goes to that sentence.
+    function compAlignRender(target) {
+        const set = comp.set;
+        // The chapter drawn: the one in use, unless you picked another in the card's list.
+        const chapter = comp.alignChapter && compChapters().some(c => c.key === comp.alignChapter) ? comp.alignChapter : comp.chapter;
+        if (!set || !chapter) { target.replaceChildren(); return; }
+        const links = (compAll()[navBook]?.[set] || []).filter(l => l.chapter === chapter);
+        const pics = (compPicsAll()[navBook]?.[set] || []).filter(p => p.chapter === chapter);
+        const scenes = compCutsAll()[set]?.[chapter]?.scenes || comp.scenes || [];
+        const pos = compPosition();
+        let order = [];
+        try { order = [...navCatalog.keys()]; } catch { /* none */ }
+        const sections = [...document.querySelectorAll("#cnr-content .cnr-chapter")];
+        const loadedAt = u => sections.findIndex(s => s.dataset.url === u);
+        // Book order: the contents when known; else the chapter number in the title ("001 初生"); else the order loaded.
+        const numberOf = u => { const m = String(compNovelTitle(u) || "").match(/(\d+)/); return m ? Number(m[1]) : null; };
+        const rank = u => { const i = order.indexOf(u); if (i >= 0) return i; const n = numberOf(u); return n !== null ? 1e5 + n : 1e6 + Math.max(0, loadedAt(u)); };
+        const show = comp.alignShow || "all";
+        const urls = [...new Set([...links, ...pics].map(x => x.url).concat(pos && (links.length || pics.length) ? [pos.url] : []))].sort((a, b) => rank(a) - rank(b));
+        const len = u => {
+            const s = sections.find(x => x.dataset.url === u);
+            if (s) return Math.max(1, s.querySelectorAll(".cnr-sentence").length);
+            const cached = compAllState.novel.get(u)?.sentences.length;
+            return cached || Math.max(20, ...[...links, ...pics].filter(x => x.url === u).map(x => x.line + 10));
+        };
+        const W = 1000, top = 74, bottom = 226, segW = urls.length ? W / urls.length : W;
+        const nx = (u, line) => { const i = urls.indexOf(u); return i < 0 ? null : i * segW + Math.min(1, line / len(u)) * segW; };
+        const end = comp.ends?.get(set + "\n" + chapter);
+        const NS = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(NS, "svg");
+        svg.setAttribute("viewBox", "0 0 " + W + " 322");
+        svg.setAttribute("class", "cc-align-svg");
+        svg.setAttribute("role", "img");
+        svg.setAttribute("aria-label", nt("Alignment of the comic chapter with the novel", "漫畫章節與小說的對齊"));
+        const add = (tag, attrs, title) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); if (title) { const t = document.createElementNS(NS, "title"); t.textContent = title; n.append(t); } svg.append(n); return n; };
+        // The comic track.
+        add("text", { x: 0, y: 28, class: "cc-al-label" }).textContent = nt("Comic", "漫畫") + " · " + (compChapters().find(c => c.key === chapter)?.title || chapter);
+        add("rect", { x: 0, y: top - 13, width: W, height: 26, rx: 5, class: "cc-al-track" });
+        for (const [y0, y1] of scenes) {
+            const p = pics.find(x => Math.abs(x.y0 - y0) < 1e-3 && Math.abs(x.y1 - y1) < 1e-3);
+            add("rect", { x: y0 * W + 1, y: top - 13, width: Math.max(2, (y1 - y0) * W - 2), height: 26, rx: 3, class: "cc-al-scene" + (p ? (p.sug ? " is-sug" : " is-placed") : "") }, nt("Scene ", "場景 ") + Math.round(y0 * 100) + "–" + Math.round(y1 * 100) + "%" + (p ? (p.sug ? nt(": suggested", "：建議") : nt(": placed", "：已放置")) : ""));
+        }
+        if (end !== undefined && end < 1) add("rect", { x: end * W, y: top - 16, width: (1 - end) * W, height: 32, class: "cc-al-end" }, nt("The closing page (thank-you note, adverts): not part of the story", "結尾頁（致謝、廣告）：不屬於故事"));
+        // Where the comic is shown now (beside the text).
+        if (comp.scroller && compMode() === "follow") {
+            const sc = comp.scroller, h = Math.max(1, sc.scrollHeight - sc.clientHeight);
+            const y = sc.scrollHeight ? (sc.scrollTop + sc.clientHeight / 2) / sc.scrollHeight : 0;
+            if (h > 1) add("line", { x1: y * W, x2: y * W, y1: top - 22, y2: top + 22, class: "cc-al-view" }, nt("Shown in the panel now", "目前面板顯示的位置"));
+        }
+        // The novel track, one segment per novel chapter.
+        add("text", { x: 0, y: 312, class: "cc-al-label" }).textContent = nt("Novel", "小說");
+        urls.forEach((u, i) => {
+            add("rect", { x: i * segW + 2, y: bottom - 10, width: segW - 4, height: 20, rx: 5, class: "cc-al-track" + (loadedAt(u) < 0 ? " is-away" : "") }, (compNovelTitle(u) || u) + (loadedAt(u) < 0 ? nt(" (not loaded)", "（未載入）") : ""));
+            const t = add("text", { x: i * segW + segW / 2, y: bottom + 46, class: "cc-al-ch", "text-anchor": "middle" });
+            const name = compNovelTitle(u) || "?";
+            t.textContent = name.length > Math.max(3, segW / 24) ? name.slice(0, Math.max(3, Math.floor(segW / 24))) + "…" : name;
+        });
+        // The lines.
+        // Going to a sentence moves the reading place only: it does not start reading aloud.
+        const goTo = (u, line) => {
+            const s = sections.find(x => x.dataset.url === u);
+            const el_ = s?.querySelectorAll(".cnr-sentence")[line];
+            const i = el_ ? st.queue.findIndex(q => q.element === el_) : -1;
+            if (i >= 0) seekTo(i, { play: st.playing && !st.paused }); else compNote(nt("That novel chapter is not loaded right now.", "該小說章節目前未載入。"));
+        };
+        const picker = el("select");
+        picker.className = "cx-select";
+        const prompt = nt("Jump to a matched sentence…", "跳到對應句子…");
+        picker.setAttribute("aria-label", prompt);
+        picker.append(el("option", prompt));
+        const matches = [];
+        // Choosing only chooses: arrow keys or the wheel on the closed list must not jump. Go does.
+        const go = textButton(el("div"), nt("Go", "前往"), () => {
+            const match = matches[picker.selectedIndex - 1];
+            picker.selectedIndex = 0;
+            if (match) goTo(match.url, match.line);
+        }, "primary");
+        const pickRow = el("div");
+        pickRow.className = "cc-al-pick";
+        pickRow.append(picker, go);
+        picker.addEventListener("wheel", e => { if (document.activeElement !== picker) e.stopPropagation(); }, { passive: true });
+        function registerLine(line, match) {
+            const hit = line.cloneNode(true);
+            hit.removeAttribute("class");
+            hit.setAttribute("style", "stroke:transparent;stroke-width:16;vector-effect:non-scaling-stroke;pointer-events:stroke;cursor:pointer");
+            line.after(hit);
+            hit.onpointerenter = () => { line.style.strokeWidth = "8"; line.style.opacity = "1"; };
+            hit.onpointerleave = () => { line.style.strokeWidth = ""; line.style.opacity = ""; };
+            hit.onclick = () => goTo(match.url, match.line);
+            matches.push(match);
+            picker.append(el("option", matches.length + ". " + line.textContent + " · " + (compNovelTitle(match.url) || match.url) + " · " + (match.line + 1)));
+        }
+        const drawn = [];
+        for (const p of show === "links" ? [] : pics) {
+            const x2 = nx(p.url, p.line);
+            if (x2 === null) continue;
+            const x1 = ((p.y0 + p.y1) / 2) * W;
+            const ln = add("line", { x1, y1: top + 13, x2, y2: bottom - 10, class: "cc-al-pic" + (p.sug ? " is-sug" : "") }, (p.sug ? nt("Suggested picture → ", "建議的圖片 → ") : nt("Placed picture → ", "已放置的圖片 → ")) + (p.quote || ""));
+            registerLine(ln, p);
+        }
+        for (const l of links) {
+            const x2 = nx(l.url, l.line);
+            if (x2 === null) continue;
+            const x1 = (l.a ?? l.y ?? 0) * W;
+            drawn.push({ x1, x2 });
+            if (show === "pics") continue;
+            const ln = add("line", { x1, y1: top + 13, x2, y2: bottom - 10, class: "cc-al-link" + (l.auto ? "" : " is-mine") }, (l.auto ? nt("Automatic: ", "自動：") : nt("Yours: ", "你的：")) + (l.quote || ""));
+            registerLine(ln, l);
+            add("circle", { cx: x1, cy: top, r: 7, class: "cc-al-dot" + (l.auto ? "" : " is-mine") });
+        }
+        // Where you are reading.
+        if (pos && urls.includes(pos.url)) {
+            const x = nx(pos.url, pos.line);
+            add("path", { d: `M${x - 12},${bottom + 24} L${x + 12},${bottom + 24} L${x},${bottom + 9} Z`, class: "cc-al-here" }, nt("You are reading here", "你正在閱讀此處"));
+        }
+        // Out of order: links whose novel order disagrees with their comic order.
+        drawn.sort((a, b) => a.x1 - b.x1);
+        let crossings = 0;
+        for (let i = 0; i < drawn.length; i++) for (let j = i + 1; j < drawn.length; j++) if (drawn[j].x2 < drawn[i].x2 - 0.5) crossings++;
+        const legend = el("div");
+        legend.className = "cx-dl-legend cc-al-legend";
+        for (const [cls, text] of [["link", nt("Automatic link", "自動連結")], ["mine", nt("Your link", "你的連結")], ["pic", nt("Picture", "圖片")], ["here", nt("You are here", "閱讀處")]]) { const sp = el("span", text); sp.className = cls; legend.append(sp); }
+        const note = el("div");
+        note.className = "cc-line " + (!links.length && !pics.length ? "is-muted" : crossings ? "is-warn" : "is-ok");
+        note.textContent = !links.length && !pics.length ? nt("Nothing of this comic chapter is linked yet.", "此漫畫章節尚未連結。")
+            : crossings ? nt(crossings + " pair" + (crossings === 1 ? "" : "s") + " of links out of order (crossing lines): tap a line to check that match.", crossings + " 對連結順序顛倒（交叉的線）：點選線條檢查該對應。")
+            : nt("All links in order: the comic and the novel run the same way.", "所有連結順序一致：漫畫與小說同向。");
+        // Which comic chapter, and which lines: both, the pictures only, or the links only.
+        const filter = el("div");
+        filter.className = "cc-al-filter";
+        const chapterSel = el("select");
+        chapterSel.className = "cx-select";
+        chapterSel.title = nt("Comic chapter to draw", "要顯示的漫畫章節");
+        const inUse = el("option", nt("The chapter in use", "使用中的章節"));
+        inUse.value = "";
+        chapterSel.append(inUse);
+        for (const c of compChapters()) { const o = el("option", c.title); o.value = c.key; chapterSel.append(o); }
+        chapterSel.value = comp.alignChapter || "";
+        chapterSel.addEventListener("change", () => { comp.alignChapter = chapterSel.value; target.dataset.key = ""; compAlignRender(target); });
+        const showSel = el("select");
+        showSel.className = "cx-select";
+        showSel.title = nt("Lines to show", "顯示的線條");
+        for (const [v, label] of [["all", nt("Links and pictures", "連結與圖片")], ["pics", nt("Pictures only", "只看圖片")], ["links", nt("Links only", "只看連結")]]) { const o = el("option", label); o.value = v; showSel.append(o); }
+        showSel.value = show;
+        showSel.addEventListener("change", () => { comp.alignShow = showSel.value; target.dataset.key = ""; compAlignRender(target); });
+        filter.append(chapterSel, showSel);
+        const why = el("p", nt("A link is one speech bubble matched to one sentence. A scene often holds several bubbles, so several links, but its picture goes in once: after the sentence of its best match. The other links of that scene point to no picture; they guide the picture beside the text.", "連結是一個對話框對應一個句子。一個場景常有多個對話框，所以有多個連結，但圖片只放一次：放在最佳對應句子之後。同場景的其他連結不指向圖片，它們用於「文字旁」的同步。"));
+        why.className = "cc-card-note";
+        const help = el("details");
+        help.append(el("summary", nt("How alignment works", "對齊方式說明")), why);
+        target.replaceChildren(filter, svg, ...(matches.length ? [pickRow] : []), legend, note, help);
+    }
+
+
+    // =====================================
+    // Comic downloads: the comic of a book, fetched by the reader itself
+    // =====================================
+    // The comic's chapters come from 包子漫畫 (baozimh.com, also served as twmanga.com) the same way the novel's chapters and
+    // its narration are saved: the reader fetches the chapter's pages, then each picture, shrinks it (900 px wide) and hands it
+    // to the launcher, which keeps it on this computer for the comic panel. No second tab, no helper script.
+    // A book remembers its comic (found by the book's title, or an address you paste). Chapters you skip (a preview, a notice)
+    // are left out everywhere: downloads, matching, the panel's chapter list.
+
+    const COMIC_SRC_KEY = "cnr-comic-source-v1";
+    const COMIC_SKIP_KEY = "cnr-companion-skip-v1";
+    const COMIC_HOSTS = ["www.baozimh.com", "www.twmanga.com", "cn.baozimh.com", "tw.baozimh.com"];
+    // Titles that are not part of the story: skipped unless you turn them back on.
+    const COMIC_JUNK_RE = /預告|预告|公告|請假|请假|休刊|通知|停更|延更|抽獎|抽奖|活動|活动|番外預|彩蛋預/;
+    const comicDl = { list: null, listFor: "", listAt: 0, running: false, stop: false, note: "", progress: "", current: "", found: null, finding: false };
+
+    const comicClean = s => String(s || "").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").replace(/\s+/g, " ").trim().slice(0, 70);
+    const comicJson = (key, fallback) => { try { return JSON.parse(GM_getValue(key, "")) || fallback; } catch { return fallback; } };
+
+    // ---------- Which comic a book has ----------
+    function comicSource() { return comicJson(COMIC_SRC_KEY, {})[navBook] || null; }
+    function comicSetSource(src) {
+        const all = comicJson(COMIC_SRC_KEY, {});
+        if (src) all[navBook] = src; else delete all[navBook];
+        GM_setValue(COMIC_SRC_KEY, JSON.stringify(all));
+        comicDl.list = null;
+    }
+    // "https://www.baozimh.com/comic/chaoshenjijieshi-yuewenmanhua" (or a chapter address) → the comic's id.
+    function comicIdFrom(text) {
+        const m = String(text || "").match(/(?:baozimh|twmanga|webmota)\.[a-z]+\/comic\/(?:chapter\/)?([a-z0-9_-]+)/i);
+        return m ? m[1] : "";
+    }
+    // 包子漫畫 answers on several addresses. When one refuses (403 after many requests, or 429/503), the next is tried, and
+    // the one that works is kept. When all refuse, downloading pauses for a while instead of knocking again and again.
+    const COMIC_HOSTS_TRY = ["https://www.baozimh.com", "https://tw.baozimh.com", "https://cn.baozimh.com", "https://www.twmanga.com"];
+    const comicBase = () => comicDl.host || COMIC_HOSTS_TRY[0];
+    async function comicFetchDoc(path) {
+        if (Date.now() < (comicDl.blockedUntil || 0)) throw Error(comicBlockedText());
+        const hosts = [comicBase(), ...COMIC_HOSTS_TRY.filter(h => h !== comicBase())];
+        let last = null;
+        for (const host of hosts) {
+            try {
+                const r = await http(host + path, { headers: { Referer: host + "/", Accept: "text/html,application/xhtml+xml" }, timeout: 30000 }).promise;
+                comicDl.host = host;
+                return new DOMParser().parseFromString(r.responseText, "text/html");
+            } catch (e) {
+                last = e;
+                if (!/HTTP (403|429|5\d\d)/.test(String(e.message || e))) throw e;
+            }
+        }
+        comicDl.blockedUntil = Date.now() + 10 * 60000;
+        actLog("comic", nt("包子漫畫 refused every address; comic downloads pause for 10 min", "包子漫畫拒絕所有網址；漫畫下載暫停 10 分鐘"), "error", "comic.dl.refused", { hosts: hosts.length, error: String(last?.message || last), retry: "600s" });
+        throw Error(comicBlockedText(last));
+    }
+    function comicBlockedText(e) {
+        const mins = Math.max(1, Math.ceil(((comicDl.blockedUntil || 0) - Date.now()) / 60000));
+        return nt("包子漫畫 is refusing requests right now" + (e ? " (" + (e.message || e) + ")" : "") + ", usually after many in a short time. Trying again in " + mins + " min.", "包子漫畫目前拒絕請求" + (e ? "（" + (e.message || e) + "）" : "") + "，通常是短時間內請求過多。" + mins + " 分鐘後再試。");
+    }
+    // Look the book up on 包子漫畫 by its title (the reader's own title, simplified or traditional both work there).
+    async function comicSearch(title) {
+        const doc = await comicFetchDoc("/search?q=" + encodeURIComponent(title));
+        const seen = new Set(), out = [];
+        for (const a of doc.querySelectorAll(".comics-card a[href*='/comic/'], a.comics-card__poster")) {
+            const id = (a.getAttribute("href") || "").split("/comic/")[1]?.split(/[/?#]/)[0];
+            if (!id || id === "sitemap" || id === "chapter" || seen.has(id)) continue;
+            seen.add(id);
+            out.push({ id, title: (a.getAttribute("title") || a.textContent).trim() });
+        }
+        return out;
+    }
+    async function comicFind() {
+        if (comicDl.finding) return;
+        comicDl.finding = true; comicDl.found = null;
+        try {
+            const title = bookTitle();
+            const hits = await comicSearch(title);
+            const key = bookTitleKey(title);
+            comicDl.found = hits.sort((a, b) => (bookTitleKey(b.title) === key) - (bookTitleKey(a.title) === key));
+        } catch (e) { comicDl.found = []; comicDl.note = nt("包子漫畫 could not be reached: ", "無法連到包子漫畫：") + (e.message || e); }
+        finally { comicDl.finding = false; downloadsRender?.(); }
+    }
+
+    // ---------- Its chapters ----------
+    async function comicChapterList(force) {
+        const src = comicSource();
+        if (!src) return [];
+        if (!force && comicDl.list && comicDl.listFor === src.id && Date.now() - comicDl.listAt < 30 * 60000) return comicDl.list;
+        const doc = await comicFetchDoc("/comic/" + src.id);
+        // A chapter keeps the name it was first saved under, whichever address (traditional or simplified) answers later.
+        const names = comicJson("cnr-comic-names-v1", {});
+        const known = names[src.id] || {};
+        const seen = new Set(), list = [];
+        for (const a of doc.querySelectorAll("#chapter-items a, #chapters_other_list a, a.comics-chapters__item")) {
+            let q;
+            try { q = new URL(a.getAttribute("href"), comicBase()).searchParams; } catch { continue; }
+            const section = q.get("section_slot"), slot = q.get("chapter_slot");
+            if (section == null || slot == null) continue;
+            const key = section + "_" + slot;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            const title = a.textContent.replace(/\s+/g, " ").trim();
+            const name = known[key] || comicClean(title);
+            known[key] = name;
+            list.push({ key, title: name, name, index: Number(slot) });
+        }
+        names[src.id] = known;
+        GM_setValue("cnr-comic-names-v1", JSON.stringify(names));
+        list.sort((a, b) => Number(a.key.split("_")[0]) - Number(b.key.split("_")[0]) || a.index - b.index);
+        if (!src.title) { const h = doc.querySelector("h1")?.textContent?.trim(); if (h) comicSetSource({ ...src, title: h }); }
+        comicDl.list = list; comicDl.listFor = src.id; comicDl.listAt = Date.now();
+        return list;
+    }
+
+    // ---------- Skipping chapters ----------
+    function comicSkips(set) { return comicJson(COMIC_SKIP_KEY, {})[set] || {}; }
+    function comicIsSkipped(set, name) {
+        const s = comicSkips(set);
+        return name in s ? !!s[name] : COMIC_JUNK_RE.test(name || "");
+    }
+    function comicToggleSkip(set, name) {
+        const all = comicJson(COMIC_SKIP_KEY, {});
+        all[set] = { ...(all[set] || {}), [name]: !comicIsSkipped(set, name) };
+        GM_setValue(COMIC_SKIP_KEY, JSON.stringify(all));
+        try { comp.figSig = ""; compPicsRender(true); } catch { /* fine */ }
+        comicChanged();
+    }
+
+    // The launcher's name for the comic of this book: the one already there with the book's name, else the source's title.
+    function comicSetName() {
+        const src = comicSource();
+        if (src?.set) return src.set;
+        try {
+            const key = bookTitleKey(bookTitle());
+            // Of the comics already there under this name (simplified and traditional both count), the fullest one.
+            const there = (comp.sets || []).filter(x => bookTitleKey(x.set) === key).sort((a, b) => (b.chapters?.length || 0) - (a.chapters?.length || 0))[0];
+            if (there) return there.set;
+        } catch { /* fine */ }
+        return comicClean(src?.title || bookTitle());
+    }
+
+    // ---------- One chapter ----------
+    // A chapter is a few pages (…/0_1.html, 0_1_2.html, …), each listing its pictures.
+    async function comicPictureUrls(src, key) {
+        const urls = [];
+        for (let page = 1; page < 30; page++) {
+            let doc;
+            try { doc = await comicFetchDoc(`/comic/chapter/${src.id}/${key}${page > 1 ? "_" + page : ""}.html`); }
+            catch (e) { if (page === 1) throw e; break; }
+            for (const img of doc.querySelectorAll(".comic-contain amp-img, .comic-contain img")) {
+                const u = img.getAttribute("src") || img.getAttribute("data-src");
+                if (u && /\.(jpe?g|png|webp)(\?|$)/i.test(u) && !urls.includes(u)) urls.push(u);
+            }
+            if (![...doc.querySelectorAll("a")].some(a => /下一頁|下一页/.test(a.textContent))) break;
+            await new Promise(r => setTimeout(r, 400));
+        }
+        return urls;
+    }
+    async function comicShrink(blob) {
+        const bitmap = await createImageBitmap(blob);
+        const scale = Math.min(1, 900 / bitmap.width);
+        const w = Math.round(bitmap.width * scale), h = Math.round(bitmap.height * scale);
+        const canvas = document.createElement("canvas");
+        canvas.width = w; canvas.height = h;
+        canvas.getContext("2d").drawImage(bitmap, 0, 0, w, h);
+        bitmap.close?.();
+        const out = await new Promise(r => canvas.toBlob(r, "image/webp", 0.8));
+        if (!out) throw Error(nt("A picture could not be shrunk.", "圖片無法縮小。"));
+        return { data: await out.arrayBuffer(), w, h, ext: out.type === "image/webp" ? "webp" : "png" };
+    }
+    async function comicPostLauncher(path, data, type) {
+        const r = await http(inboxBase() + path, { method: "POST", headers: { ...inboxHeaders, "Content-Type": type }, data, timeout: 120000 }).promise;
+        return r.responseText;
+    }
+    async function comicSendChapter(src, set, ch, say) {
+        const urls = await comicPictureUrls(src, ch.key);
+        if (!urls.length) throw Error(nt("No pictures were found in ", "找不到圖片：") + ch.title);
+        const done = new Array(urls.length);
+        let next = 0, finished = 0;
+        const worker = async () => {
+            while (next < urls.length && !comicDl.stop) {
+                const i = next++;
+                let last = null;
+                for (let attempt = 0; attempt < 3; attempt++) {
+                    try {
+                        const blob = (await http(urls[i], { binary: true, timeout: 60000, headers: { Referer: comicBase() + "/" } }).promise).response;
+                        const p = await comicShrink(blob);
+                        await comicPostLauncher("/__visual/put?" + new URLSearchParams({ set, chapter: ch.name, n: String(i + 1), ext: p.ext }), p.data, "application/octet-stream");
+                        done[i] = p; last = null; break;
+                    } catch (e) { last = e; await new Promise(r => setTimeout(r, 700 * (attempt + 1))); }
+                }
+                if (last) throw last;
+                await new Promise(r => setTimeout(r, 150));
+                ++finished;
+                comicDl.fraction = (comicDl.chapterAt + finished / urls.length) / Math.max(1, comicDl.chapterCount);
+                say(nt(finished + " of " + urls.length + " pictures", "圖片 " + finished + " / " + urls.length));
+            }
+        };
+        await Promise.all([worker(), worker()]);
+        if (comicDl.stop) return false;
+        await comicPostLauncher("/__visual/meta?" + new URLSearchParams({ set, chapter: ch.name }), JSON.stringify({
+            title: ch.name, index: ch.index, count: done.length,
+            files: done.map((p, i) => String(i + 1).padStart(4, "0") + "." + p.ext), sizes: done.map(p => [p.w, p.h]),
+            time: Date.now(), source: "baozimh.com/comic/" + src.id + "/" + ch.key
+        }), "application/json");
+        return true;
+    }
+
+    // What the launcher has for the comic, from the same list the comic panel uses, so both always agree.
+    async function comicHave(set, refresh = true) {
+        try {
+            if (refresh || !comp.sets?.length) { await compRefreshList(); comp.listAt = Date.now(); }
+            if (comp.error) return null;
+            const s = (comp.sets || []).find(x => x.set === set);
+            return new Map((s?.chapters || []).map(c => [c.key, c]));
+        } catch { return null; }
+    }
+    // Something about the comic changed (a chapter downloaded, read, matched, skipped): both the panel and Downloads redraw.
+    async function comicChanged() {
+        try { await compRefreshList(); comp.listAt = Date.now(); } catch { /* no launcher */ }
+        try { if (comp.box) { if (comp.overviewDyn) comp.overviewDyn.dataset.key = ""; compRender(); } } catch { /* the panel is closed */ }
+        if (downloads.tab === "comic") downloadsRefresh();
+    }
+
+    // The comic chapter where you are reading: the chapter of the nearest link or picture at or before your place; else the
+    // one shown in the panel. -1 when nothing says (then nothing is downloaded by itself).
+    function comicInUse(set, list) {
+        let key = "";
+        const pos = compPosition();
+        if (pos) {
+            const global = compGlobal();
+            let best = null;
+            for (const x of [...(compAll()[navBook]?.[set] || []), ...(compPicsAll()[navBook]?.[set] || [])]) {
+                const g = global.get(x.url);
+                if (g === undefined || comicIsSkipped(set, x.chapter)) continue;
+                const v = g + x.line;
+                if (v <= pos.g && (!best || v > best.v)) best = { v, chapter: x.chapter };
+            }
+            key = best?.chapter || "";
+        }
+        if (!key) key = comp.set === set && comp.chapter ? comp.chapter : (compBookState().set === set ? compBookState().chapter : "");
+        // The panel is on the same comic under its other name: the chapter with the same number.
+        if (!key) {
+            const other = comp.set && comp.set !== set ? [comp.set, comp.chapter] : compBookState().set && compBookState().set !== set ? [compBookState().set, compBookState().chapter] : null;
+            try { if (other?.[1] && bookTitleKey(other[0]) === bookTitleKey(set)) { const n = comicNum(other[1]); const hit = list.find(c => comicNum(c.name) === n); if (hit) key = hit.name; } } catch { /* fine */ }
+        }
+        return key ? list.findIndex(c => c.name === key) : -1;
+    }
+    const comicNum = name => { const m = String(name || "").match(/\d+/); return m ? +m[0] : NaN; };
+    const comicAheadCount = () => (Number.isFinite(cfg.comicAhead) ? cfg.comicAhead : 3);
+    // What "downloaded ahead" covers right now: from the chapter where you read, that many after it.
+    function comicAheadPlan(set, list, have) {
+        const usable = list.filter(c => !comicIsSkipped(set, c.name));
+        const ahead = comicAheadCount();
+        let at = comicInUse(set, usable);
+        // A book with nothing of its comic yet starts at its first chapter.
+        if (at < 0 && ![...have.keys()].some(k => usable.some(c => c.name === k))) at = 0;
+        if (at < 0 || !ahead) return { at, span: [], todo: [] };
+        const span = usable.slice(at, at + 1 + ahead);
+        return { at, here: usable[at], span, todo: span.filter(c => !have.has(c.name)) };
+    }
+
+    // ---------- Downloading ----------
+    async function comicDownload(chapters, why) {
+        if (comicDl.running) return;
+        const src = comicSource();
+        if (!src || !chapters.length) return;
+        const set = comicSetName();
+        if (!src.set) comicSetSource({ ...src, set });
+        comicDl.running = true; comicDl.stop = false; comicDl.note = "";
+        let sent = 0, failed = 0;
+        try {
+            for (const [k, ch] of chapters.entries()) {
+                if (comicDl.stop) break;
+                comicDl.current = ch.name;
+                comicDl.chapterAt = k; comicDl.chapterCount = chapters.length;
+                const head = (why === "ahead" ? nt("Downloading ahead: ", "預先下載：") : nt("Downloading: ", "下載中：")) + ch.title + nt(" (" + (k + 1) + " of " + chapters.length + "), ", "（" + (k + 1) + " / " + chapters.length + "），");
+                const say = what => { comicDl.progress = head + what; comicDlTell(); };
+                say(nt("reading its pages", "讀取頁面"));
+                try { if (await comicSendChapter(src, set, ch, say)) { sent++; actLog("comic", nt("Downloaded ", "已下載 ") + ch.title, "info", "comic.dl.done", { set, chapter: ch.name, host: comicBase() }); await comicChanged(); } }
+                catch (e) {
+                    failed++; comicDl.note = nt("Could not download ", "無法下載 ") + ch.title + ": " + (e.message || e);
+                    actLog("comic", comicDl.note, "error", "comic.dl.failed", { chapter: ch.name, error: String(e.message || e) });
+                    if (Date.now() < (comicDl.blockedUntil || 0)) break;  // refused everywhere: stop knocking
+                }
+                if (k < chapters.length - 1) await new Promise(r => setTimeout(r, 1200));
+            }
+        } finally {
+            comicDl.running = false; comicDl.current = ""; comicDl.progress = "";
+            const what = chapters.slice(0, sent + failed);
+            const range = what.length ? what[0].title + (what.length > 1 ? " – " + what[what.length - 1].title : "") : "";
+            comicDl.note = (comicDl.stop ? nt("Stopped. ", "已停止。") : "") + nt("Last download" + (why === "ahead" ? " (ahead)" : "") + ": " + sent + " chapter" + (sent === 1 ? "" : "s") + (range ? ", " + range : "") + (failed ? "; " + failed + " failed" : "") + ".", "上次下載" + (why === "ahead" ? "（預先）" : "") + "：" + sent + " 章" + (range ? "，" + range : "") + (failed ? "；" + failed + " 章失敗" : "") + "。") + (failed && comicDl.note ? " " + comicDl.note : "");
+            await comicChanged();
+        }
+    }
+    function comicDlTell() {
+        try { if (comp.box) compRender(); } catch { /* fine */ }
+        const live = st.root?.querySelector("#cnr-downloads.open .cc-comic-progress span");
+        const fill = st.root?.querySelector("#cnr-downloads.open .cc-comic-live .cx-narr-bar i");
+        if (live && comicDl.running) { live.textContent = comicDl.progress; if (fill) fill.style.width = Math.round(100 * (comicDl.fraction || 0)) + "%"; }
+        else if (downloads.tab === "comic") downloadsRefresh();
+    }
+
+    // In the background: the comic chapter where you read and the next ones (Settings: "downloaded ahead") when missing.
+    // When it cannot tell (no comic source for the book, or not where you are in the comic), it asks instead of letting the
+    // pictures run out quietly.
+    async function comicAheadTick() {
+        if (!comicAheadCount() || comicDl.running || !st.active || Date.now() - (comicDl.aheadAt || 0) < 20000 || Date.now() < (comicDl.blockedUntil || 0)) return;
+        comicDl.aheadAt = Date.now();
+        try {
+            if (!comicSource()) return await comicAskForSource();
+            const set = comicSetName();
+            const [list, have] = await Promise.all([comicChapterList(), comicHave(set, false)]);
+            if (!have || !list.length) return comicAheadWhy(nt("waiting for the launcher or 包子漫畫", "等待啟動程式或包子漫畫"));
+            const plan = comicAheadPlan(set, list, have);
+            if (plan.at < 0) return comicAskWhere(set, list, have);
+            comicAheadWhy(plan.todo.length ? "" : nt("up to date: " + plan.span.map(c => c.title).slice(0, 1).concat(plan.span.length > 1 ? [plan.span[plan.span.length - 1].title] : []).join(" – ") + " downloaded", "已是最新"));
+            if (plan.todo.length) comicDownload(plan.todo, "ahead");
+        } catch (e) { comicAheadWhy(String(e.message || e)); }
+    }
+    // Why downloading ahead is not doing anything right now (for Activity), logged when it changes.
+    function comicAheadWhy(text) {
+        if (comicDl.aheadWhy === text) return;
+        comicDl.aheadWhy = text;
+        if (text) actLog("comic", nt("Downloading ahead: ", "預先下載：") + text, "debug", "comic.ahead.idle", { why: text });
+    }
+
+    // ---------- Asking ----------
+    // A small card above the reading bar, one question at a time. "Not now" lasts for this visit; "Don't ask again" for the book.
+    const ASK_KEY = "cnr-comic-ask-v1";
+    const comicAskNo = id => comicJson(ASK_KEY, {})[navBook]?.[id] === "no" || comicDl.askLater?.has(navBook + "|" + id);
+    function comicAskRemember(id, answer) {
+        if (answer === "later") { (comicDl.askLater ||= new Set()).add(navBook + "|" + id); return; }
+        const all = comicJson(ASK_KEY, {});
+        all[navBook] = { ...(all[navBook] || {}), [id]: answer };
+        GM_setValue(ASK_KEY, JSON.stringify(all));
+    }
+    function comicAsk(id, title, text, yesLabel, yes) {
+        if (!st.root || comicAskNo(id) || st.root.querySelector("#cc-ask")) return;
+        const card = el("div");
+        card.id = "cc-ask";
+        card.className = "cx-ui";
+        card.setAttribute("role", "dialog");
+        card.setAttribute("aria-label", title);
+        card.dataset.ask = id;
+        card.append(Object.assign(el("strong", title), { className: "cc-ask-title" }), Object.assign(el("p", text), { className: "cc-ask-text" }));
+        const row = el("div");
+        row.className = "cc-ask-row";
+        const close = answer => { comicAskRemember(id, answer); card.classList.add("is-leaving"); setTimeout(() => card.remove(), 200); };
+        textButton(row, yesLabel, () => { close("yes"); actLog("comic", title + ": " + yesLabel, "info", "comic.ask.yes", { id }); yes(); }, "primary");
+        textButton(row, nt("Not now", "稍後"), () => { close("later"); actLog("comic", title + ": " + nt("not now", "稍後"), "info", "comic.ask.later", { id }); });
+        textButton(row, nt("Don't ask for this book", "此書不再詢問"), () => { close("no"); actLog("comic", title + ": " + nt("don't ask again", "不再詢問"), "info", "comic.ask.no", { id }); });
+        card.append(row);
+        st.root.append(card);
+        actLog("comic", title + " — " + nt("asked you", "已詢問"), "warn", "comic.ask", { id });
+    }
+    // A book with its comic in the launcher but no 包子漫畫 address: ask before the downloaded chapters run out.
+    async function comicAskForSource() {
+        if (compBookState().unlinked || comicAskNo("source") || !comp.sets) { comicAheadWhy(nt("no comic chosen for this book", "本書未選擇漫畫")); return; }
+        let set = "";
+        try { set = (compBookState().set && comp.sets.some(x => x.set === compBookState().set) && compBookState().set) || compSetByTitle(); } catch { /* fine */ }
+        const entry = comp.sets.find(x => x.set === set);
+        if (!entry?.chapters?.length) return comicAheadWhy(nt("no comic chosen for this book", "本書未選擇漫畫"));
+        const fuller = compFullerTwin(set);
+        const use = comp.sets.find(x => x.set === (fuller || set));
+        const chapters = use.chapters.slice().sort((a, b) => (a.index ?? 1e9) - (b.index ?? 1e9) || comicNum(a.key) - comicNum(b.key));
+        const list = chapters.map(c => ({ name: c.key, title: c.title || c.key }));
+        const at = comicInUse(use.set, list), left = at < 0 ? null : list.length - 1 - at;
+        if (left !== null && left > comicAheadCount()) return comicAheadWhy(nt(left + " downloaded chapters still ahead of you", "前方還有 " + left + " 章已下載"));
+        comicAheadWhy(nt("waiting for your answer", "等待你的回答"));
+        const last = list[list.length - 1]?.title || "";
+        comicAsk("source", nt("Keep the comic coming?", "繼續下載漫畫？"),
+            left === null ? nt(use.set + " has " + list.length + " chapters here, up to " + last + ". The reader does not know where you are in it, or where to download more from. Look it up on 包子漫畫 and download ahead as you read?", "此處有 " + use.set + " 的 " + list.length + " 章（至 " + last + "）。閱讀器不知道你讀到哪裡，也不知道從哪裡下載更多。要在包子漫畫搜尋並在閱讀時預先下載嗎？")
+                : nt("You are " + (left ? left + " chapter" + (left === 1 ? "" : "s") + " from" : "at") + " the last downloaded chapter of " + use.set + " (" + last + "). Look it up on 包子漫畫 and download ahead as you read?", "你距離 " + use.set + " 已下載的最後一章（" + last + "）還有 " + left + " 章。要在包子漫畫搜尋並在閱讀時預先下載嗎？"),
+            nt("Find it and download", "搜尋並下載"), () => comicFindAndUse(use.set));
+    }
+    async function comicFindAndUse(set) {
+        try {
+            const hits = await comicSearch(bookTitle());
+            const key = bookTitleKey(bookTitle());
+            const exact = hits.filter(h => bookTitleKey(h.title) === key || bookTitleKey(h.title) === bookTitleKey(set));
+            if (exact.length === 1) {
+                comicSetSource({ site: "baozimh", id: exact[0].id, title: exact[0].title, set });
+                actLog("comic", nt("Comic for this book: " + exact[0].title + " on 包子漫畫", "本書漫畫：包子漫畫的 " + exact[0].title), "info", "comic.source.set", { id: exact[0].id, set });
+                setStatus(nt("Downloading the comic ahead as you read", "閱讀時會預先下載漫畫"));
+                comicDl.aheadAt = 0;
+                return;
+            }
+            comicDl.found = hits;
+        } catch (e) { comicDl.found = []; comicDl.note = String(e.message || e); }
+        // Not one clear match: show the choices in Downloads.
+        downloadsOpen("comic");
+    }
+    // The comic is set but nothing says which of its chapters you are on: offer to carry on after the last one downloaded.
+    function comicAskWhere(set, list, have) {
+        const usable = list.filter(c => !comicIsSkipped(set, c.name));
+        let last = -1;
+        usable.forEach((c, i) => { if (have.has(c.name)) last = i; });
+        const todo = usable.slice(last + 1, last + 1 + comicAheadCount()).filter(c => !have.has(c.name));
+        if (!todo.length) return comicAheadWhy(nt("every chapter is downloaded", "所有章節已下載"));
+        if (comicJson(ASK_KEY, {})[navBook]?.where === "yes") return comicDownload(todo, "ahead");
+        comicAheadWhy(nt("not sure where you are in the comic; waiting for your answer", "不確定你讀到漫畫哪裡；等待你的回答"));
+        comicAsk("where", nt("Download more of the comic?", "下載更多漫畫？"),
+            nt("The reader cannot tell which comic chapter you are on (nothing near here is matched yet). Download " + todo.map(c => c.title).join(", ") + ", after the last one you have (" + (usable[last]?.title || "none") + ")?", "閱讀器無法判斷你在漫畫哪一章（附近尚未比對）。要下載你已有的最後一章（" + (usable[last]?.title || "無") + "）之後的 " + todo.map(c => c.title).join("、") + " 嗎？"),
+            nt("Download " + todo.length, "下載 " + todo.length + " 章"), () => comicDownload(todo, "ahead"));
+    }
+
+    // ---------- The Comic tab in Downloads ----------
+    // Laid out like "This book": the comic and its state, the map, one card to download with a single big button, what
+    // happens by itself while you read, and the list of every chapter.
+    // The comics already in the library, below the finder like saved audio is below its finder.
+    function comicSavedCard(out) {
+        if (!comp.listAt && !comp.listLoading) { comp.listLoading = true; compRefreshList().then(() => { comp.listAt = Date.now(); }).catch(() => {}).finally(() => { comp.listLoading = false; downloadsRender?.(); }); }
+        const sets = comp.sets || [];
+        const card = dlbCard(out, nt("Saved comics", "已儲存的漫畫"), sets.length ? nt(`${plural(sets.length, "comic")} on this computer`, `此電腦上有 ${sets.length} 部漫畫`) : (comp.error || nt("None yet.", "尚無。")), "cc-comic-saved");
+        const current = comp.set;
+        for (const x of sets) {
+            const row = dlbBox(card.body, "div", "cc-comic-found");
+            const words = dlbBox(row, "div", "cx-book-words");
+            words.append(el("strong", x.set), el("small", nt(`${plural(x.chapters?.length || 0, "chapter")}`, `${x.chapters?.length || 0} 章`) + (x.set === current ? nt(" · used by this book", " · 本書使用中") : "")));
+            if (x.set !== current && comp.useSet) textButton(row, nt("Use for this book", "本書使用"), () => comp.useSet(x.set), "chip");
+        }
+    }
+    function renderComic(list, meta) {
+        meta.textContent = nt("The book's comic, from 包子漫畫. The launcher keeps it on this computer for the comic panel.", "本書的漫畫（來自包子漫畫），由啟動程式保存在此電腦，供漫畫面板使用。");
+        const out = document.createDocumentFragment();
+        comicCard(out);
+        comicSavedCard(out);
+        const scroll = list.scrollTop;
+        list.replaceChildren(out);
+        list.scrollTop = scroll;
+    }
+    function comicStatus(parent, kind, text) {
+        const status = dlbBox(parent, "div", "cx-narr-status " + kind);
+        status.append(el("i"), el("span", text));
+        return status;
+    }
+    function comicCard(out) {
+        const src = comicSource();
+        // ----- No comic yet: find it or paste it -----
+        if (!src) {
+            const pick = dlbCard(out, nt("Choose the comic", "選擇漫畫"), nt("Look the book up on 包子漫畫, or paste the comic's address. Nothing is downloaded until you choose.", "在包子漫畫搜尋本書，或貼上漫畫網址。在你選擇之前不會下載任何內容。"), "cx-narr-card cx-export-card cc-comic-pick");
+            if (comicDl.running) {
+                comicStatus(pick.body, "busy", comicDl.progress || nt("Finishing the current download…", "正在完成目前的下載…"));
+                textButton(dlbBox(pick.body, "div", "cx-chips"), nt("Stop", "停止"), () => { comicDl.stop = true; comicDlTell(); }, "primary");
+            }
+            const find = textButton(dlbBox(pick.body, "div", "cx-chips cc-comic-find"), comicDl.finding ? nt("Looking…", "搜尋中…") : nt("Find \u201c" + bookTitle() + "\u201d on 包子漫畫", "在包子漫畫搜尋「" + bookTitle() + "」"), () => comicFind(), "primary");
+            find.disabled = comicDl.finding; if (comicDl.finding) find.classList.add("pending");
+            if (comicDl.found) {
+                if (!comicDl.found.length) comicStatus(pick.body, "off", nt("Nothing found under this title. Paste the address instead.", "找不到此書名。請改貼網址。"));
+                const results = dlbBox(pick.body, "div", "cc-comic-results");
+                for (const f of comicDl.found.slice(0, 6)) {
+                    const row = dlbBox(results, "div", "cc-comic-found");
+                    const words = dlbBox(row, "div", "cx-book-words");
+                    words.append(el("strong", f.title), el("small", "baozimh.com/comic/" + f.id));
+                    textButton(row, nt("Use this", "使用"), () => { comicSetSource({ site: "baozimh", id: f.id, title: f.title }); comicDl.found = null; downloadsRender(); }, "chip");
+                }
+            }
+            const paste = dlbBox(pick.body, "label", "cc-comic-paste");
+            paste.append(el("span", nt("Or paste its address", "或貼上網址")));
+            const input = el("input");
+            input.type = "url"; input.className = "cx-input"; input.placeholder = "https://www.baozimh.com/comic/…";
+            input.addEventListener("change", () => { const id = comicIdFrom(input.value); if (id) { comicSetSource({ site: "baozimh", id }); downloadsRender(); } else { comicDl.note = nt("That is not a 包子漫畫 comic address.", "這不是包子漫畫的漫畫網址。"); downloadsRender(); } });
+            paste.append(input);
+            if (comicDl.note) comicStatus(pick.body, "off", comicDl.note);
+            return;
+        }
+        const set = comicSetName();
+        const view = comicDl.view?.set === set ? comicDl.view : null;
+        const usable = view ? view.list.filter(c => !comicIsSkipped(set, c.name)) : [];
+        const got = view ? usable.filter(c => view.have.has(c.name)).length : 0;
+        // ----- The comic -----
+        const head = dlbCard(out, src.title || set, view ? nt(`包子漫畫 · ${usable.length} chapters · ${got} downloaded` + (view.list.length > usable.length ? ` · ${view.list.length - usable.length} skipped` : ""), `包子漫畫 · ${usable.length} 章 · 已下載 ${got} 章` + (view.list.length > usable.length ? ` · 略過 ${view.list.length - usable.length} 章` : "")) : nt("包子漫畫 · loading the chapter list…", "包子漫畫 · 正在載入章節列表…"), "cx-dl-map cc-comic-head");
+        textButton(head.head, nt("Change", "更換"), () => { if (comicDl.running) comicDl.stop = true; comicSetSource(null); comicDl.found = null; comicDl.view = null; downloadsRender(); }, "chip");
+        const wrap = dlbBox(head.body, "div", "cc-comic-map");
+        if (view) comicMapRender(wrap, view.list, view.have, set);
+        else wrap.textContent = comicDl.viewError || nt("Loading the chapter list…", "正在載入章節列表…");
+        // ----- Download -----
+        const plan = dlbCard(out, nt("Download", "下載"), "", "cx-narr-card cx-export-card cx-dl-plan cc-comic-plan-card");
+        const mode = dlb.comicMode || "next";
+        const n = Number(dlb.comicN || 5);
+        const chosen = dlb.comicPick || (dlb.comicPick = new Set());
+        const from = view ? Math.max(0, comicInUse(set, usable)) : 0;
+        const next = view ? usable.slice(from).filter(c => !view.have.has(c.name)).slice(0, n) : [];
+        const rest = view ? usable.filter(c => !view.have.has(c.name)) : [];
+        const picked = view ? usable.filter(c => chosen.has(c.name) && !view.have.has(c.name)) : [];
+        const todo = mode === "all" ? rest : mode === "chosen" ? picked : next;
+        const seg = dlbBox(plan.body, "div", "cx-seg cc-comic-modes");
+        for (const [v, label] of [["next", nt("The next chapters", "後續章節")], ["chosen", nt("Ticked (" + picked.length + ")", "已勾選（" + picked.length + "）")], ["all", nt("All the rest (" + rest.length + ")", "其餘全部（" + rest.length + "）")]]) {
+            const b = button(seg, label, () => { dlb.comicMode = v; downloadsRender(); });
+            b.setAttribute("aria-pressed", String(mode === v));
+        }
+        const explain = dlbBox(plan.body, "div", "cc-comic-explain");
+        if (mode === "next") {
+            const stepper = dlbBox(explain, "div", "cc-comic-stepper");
+            const minus = textButton(stepper, "−", () => { dlb.comicN = String(Math.max(1, n - 1)); downloadsRender(); }, "chip");
+            dlbBox(stepper, "strong", "", String(n));
+            const plus = textButton(stepper, "+", () => { dlb.comicN = String(Math.min(50, n + 1)); downloadsRender(); }, "chip");
+            minus.disabled = n <= 1; plus.disabled = n >= 50;
+            dlbBox(explain, "span", "", next.length ? nt("not downloaded yet, from where you read: " + next[0].title + (next.length > 1 ? " – " + next[next.length - 1].title : ""), "尚未下載、從你閱讀處起：" + next[0].title + (next.length > 1 ? " – " + next[next.length - 1].title : "")) : nt("Everything from where you read is downloaded.", "從你閱讀處起已全部下載。"));
+        } else if (mode === "chosen") dlbBox(explain, "span", "", picked.length ? picked.map(c => c.title).slice(0, 4).join(" · ") + (picked.length > 4 ? " …" : "") : nt("Tick chapters in the list below.", "請在下方列表勾選章節。"));
+        else dlbBox(explain, "span", "", nt("Every chapter not downloaded yet, in order. About " + Math.max(1, Math.round(rest.length * 0.4)) + " min; stop any time.", "所有尚未下載的章節，依序下載。約 " + Math.max(1, Math.round(rest.length * 0.4)) + " 分鐘；可隨時停止。"));
+        // Status: running, refused, or what the last run did.
+        const live = dlbBox(plan.body, "div", "cc-comic-live");
+        if (comicDl.running) {
+            const bar = dlbBox(live, "div", "cx-narr-bar");
+            const fill = el("i");
+            fill.style.width = Math.round(100 * (comicDl.fraction || 0)) + "%";
+            bar.append(fill);
+            comicStatus(live, "busy cc-comic-progress", comicDl.progress || nt("Starting…", "開始…"));
+        } else if (Date.now() < (comicDl.blockedUntil || 0)) comicStatus(live, "off cc-comic-progress", comicBlockedText());
+        else if (comicDl.note) comicStatus(live, (/could not|failed|refus/i.test(comicDl.note) ? "off" : "ok") + " cc-comic-progress", comicDl.note);
+        const action = dlbBox(plan.body, "div", "cx-chips");
+        if (comicDl.running) textButton(action, nt("Stop", "停止"), () => { comicDl.stop = true; comicDlTell(); }, "primary");
+        else {
+            const go = textButton(action, todo.length ? nt("Download " + todo.length + " chapter" + (todo.length === 1 ? "" : "s"), "下載 " + todo.length + " 章") : nt("Nothing to download", "沒有要下載的章節"), () => { comicDownload(todo, mode); if (mode === "chosen") chosen.clear(); }, "primary");
+            go.disabled = !todo.length || !view;
+        }
+        // ----- While you read -----
+        const auto = dlbCard(out, nt("While you read", "閱讀時"), nt("Keeps the comic chapter where you read, and the next ones, downloaded.", "保持你閱讀處的漫畫章節及後續章節已下載。"), "cx-narr-card cx-export-card cx-dl-plan cc-comic-auto");
+        sliderControl(auto.body, nt("Chapters ahead", "預先章節數"), "comicAhead", 0, 10, 1, "", { apply: false, then: () => downloadsRender() });
+        if (view) {
+            const p = comicAheadPlan(set, view.list, view.have);
+            const span = p.span;
+            comicStatus(auto.body, !comicAheadCount() ? "off" : p.at < 0 ? "off" : p.todo.length ? "busy" : "ok",
+                !comicAheadCount() ? nt("Off: nothing is downloaded by itself.", "關閉：不會自動下載。")
+                    : p.at < 0 ? nt("Waiting: once the comic is linked to where you read, the chapter there and the next " + comicAheadCount() + " are kept downloaded.", "等待中：漫畫連結到你閱讀處後，會保持該章及後續 " + comicAheadCount() + " 章已下載。")
+                        : nt("Keeps " + span[0].title + (span.length > 1 ? " to " + span[span.length - 1].title : "") + " downloaded. " + (p.todo.length ? p.todo.length + " still to download." : "All there."), "保持 " + span[0].title + (span.length > 1 ? " 至 " + span[span.length - 1].title : "") + " 已下載。" + (p.todo.length ? "尚有 " + p.todo.length + " 章待下載。" : "皆已下載。")))
+                .classList.add("cc-comic-plan");
+            comicListRender(out, view, set, src);
+        }
+        // Fresh data in the background; redraw only when it changed.
+        if (!comicDl.loadingView) {
+            comicDl.loadingView = true;
+            (async () => {
+                try {
+                    const [list, have] = await Promise.all([comicChapterList(), comicHave(set, !view || Date.now() - (comp.listAt || 0) > 4000)]);
+                    if (!have) { comicDl.view = null; comicDl.viewError = nt("The launcher is not running: start it to download the comic.", "啟動程式未執行：請先啟動才能下載漫畫。"); if (downloads.tab === "comic") downloadsRefresh(); return; }
+                    comicDl.viewError = "";
+                    const sig = JSON.stringify([list.length, [...have.values()].map(c => [c.key, c.ocr])]);
+                    const changed = comicDl.view?.sig !== sig || comicDl.view?.set !== set;
+                    comicDl.view = { set, list, have, sig };
+                    if (changed && downloads.tab === "comic") downloadsRefresh();
+                } catch (e) {
+                    const was = comicDl.viewError;
+                    comicDl.viewError = String(e.message || e);
+                    if (!view && was !== comicDl.viewError && downloads.tab === "comic") downloadsRefresh();
+                }
+                finally { comicDl.loadingView = false; }
+            })();
+        }
+    }
+    function comicMapRender(wrap, list, have, set) {
+        const span = 40, count = list.length;
+        const inUse = comicInUse(set, list);
+        const ahead = new Set(comicAheadPlan(set, list, have).span.slice(1).map(c => c.name));
+        if (dlb.comicStart === undefined) dlb.comicStart = Math.max(0, Math.min(count - span, (inUse < 0 ? 0 : inUse) - 4));
+        const start = Math.max(0, Math.min(Math.max(0, count - span), dlb.comicStart));
+        const shown = list.slice(start, start + span);
+        wrap.replaceChildren();
+        const head = dlbBox(wrap, "div", "cx-dl-pager");
+        const prev = textButton(head, "‹", () => { dlb.comicStart = Math.max(0, start - span); comicMapRender(wrap, list, have, set); }, "chip");
+        dlbBox(head, "div", "cx-dl-range", nt("Comic chapters " + (start + 1) + "–" + (start + shown.length) + " of " + count, "漫畫章節 " + (start + 1) + "–" + (start + shown.length) + " / " + count));
+        const next = textButton(head, "›", () => { dlb.comicStart = start + span; comicMapRender(wrap, list, have, set); }, "chip");
+        prev.disabled = start <= 0; next.disabled = start + span >= count;
+        const lanes = dlbBox(wrap, "div", "cx-dl-lanes cc-ov-lanes");
+        const matched = name => { try { return compMatchState(set, name); } catch { return ""; } };
+        const lane = (cls, name, paint) => {
+            const row = dlbBox(lanes, "div", "cx-dl-lane " + cls);
+            row.append(el("b", name));
+            const strip = dlbBox(row, "div", "cx-dl-cells");
+            shown.forEach((c, i) => {
+                const cell = el("i");
+                const skipped = comicIsSkipped(set, c.name);
+                cell.title = c.title + (skipped ? nt(" (skipped: tap to use it)", "（已略過：點選以使用）") : "");
+                if (skipped) cell.classList.add("skipped");
+                else paint(cell, c, start + i);
+                cell.addEventListener("click", () => { if (skipped) comicToggleSkip(set, c.name); });
+                strip.append(cell);
+            });
+        };
+        lane("cc-ov-dl", nt("Saved", "已下載"), (cell, c) => { if (have.has(c.name)) cell.className = "all"; else if (comicDl.current === c.name) { cell.className = "some"; cell.style.setProperty("--f", .5); } });
+        lane("cc-ov-read", nt("Text", "文字"), (cell, c) => { if (have.get(c.name)?.ocr) cell.className = "all"; });
+        lane("cc-ov-match", nt("Matched", "已比對"), (cell, c) => { const m = matched(c.name); if (m === "yes") cell.className = "all"; else if (m === "none") cell.className = "nomatch"; });
+        lane("cc-ov-here", nt("Now", "目前"), (cell, c, i) => { if (i === inUse) cell.classList.add("here"); else if (ahead.has(c.name)) cell.classList.add("ahead"); });
+        const ruler = dlbBox(wrap, "div", "cx-dl-ruler");
+        ruler.append(el("span", String(start + 1)), el("span", String(start + shown.length)));
+        const legend = dlbBox(wrap, "div", "cx-dl-legend cc-ov-legend");
+        for (const [cls, text] of [["dl", nt("Downloaded", "已下載")], ["read", nt("Text read", "文字已讀取")], ["match", nt("Matched", "已比對")], ["nomatch", nt("No match", "無對應")], ["", nt("Not yet", "尚未")], ["here", nt("Where you read", "閱讀處")], ["ahead", nt("Kept downloaded ahead", "預先下載範圍")], ["skip", nt("Skipped", "已略過")]]) { const sp = el("span", text); sp.className = cls; legend.append(sp); }
+    }
+
+    // ---------- Every comic chapter, as a list (like the novel's chapter list) ----------
+    function comicListRender(out, view, set, src) {
+        const lc = dlbCard(out, nt("Chapters", "章節"), nt("Tick chapters to download them. The dots: downloaded · text read · matched.", "勾選章節以下載。圓點：已下載 · 文字已讀取 · 已比對。"), "cx-dl-chapters cc-comic-list");
+        const span = 40, count = view.list.length;
+        const start = Math.max(0, Math.min(Math.max(0, count - span), dlb.comicStart ?? 0));
+        const chosen = dlb.comicPick || (dlb.comicPick = new Set());
+        const head = dlbBox(lc.body, "div", "cx-dl-pager");
+        const prev = textButton(head, "‹", () => { dlb.comicStart = Math.max(0, start - span); downloadsRender(); }, "chip");
+        dlbBox(head, "div", "cx-dl-range", (start + 1) + "–" + Math.min(count, start + span) + nt(" of " + count, " / " + count));
+        const next = textButton(head, "›", () => { dlb.comicStart = start + span; downloadsRender(); }, "chip");
+        prev.disabled = start <= 0; next.disabled = start + span >= count;
+        const rows = dlbBox(lc.body, "div", "cc-comic-rows");
+        const inUse = comicInUse(set, view.list);
+        for (const [i, c] of view.list.slice(start, start + span).entries()) {
+            const skipped = comicIsSkipped(set, c.name), have = view.have.get(c.name), m = (() => { try { return compMatchState(set, c.name); } catch { return ""; } })();
+            const row = el("label");
+            row.className = "cc-comic-row" + (start + i === inUse ? " is-here" : "") + (skipped ? " is-skipped" : "");
+            const box = el("input");
+            box.type = "checkbox";
+            box.checked = chosen.has(c.name);
+            box.disabled = skipped || !!have;
+            box.addEventListener("change", () => { if (box.checked) chosen.add(c.name); else chosen.delete(c.name); if (chosen.size) dlb.comicMode = "chosen"; downloadsRender(); });
+            const dots = el("span");
+            dots.className = "cc-comic-dots";
+            for (const [on, cls, tip] of [[!!have, "dl", nt("downloaded", "已下載")], [!!have?.ocr, "read", nt("text read", "文字已讀取")], [m === "yes", "match", m === "none" ? nt("matched: no match", "已比對：無對應") : nt("matched", "已比對")]]) {
+                const d = el("i"); d.className = cls + (on ? " on" : "") + (cls === "match" && m === "none" ? " none" : ""); d.title = tip; dots.append(d);
+            }
+            const title = el("span", c.title);
+            title.className = "cc-comic-t";
+            const state = el("span", skipped ? nt("skipped", "已略過") : comicDl.current === c.name ? nt("downloading…", "下載中…") : have ? (have.count ? have.count + nt(" pictures", " 張") : "") : "");
+            state.className = "cc-comic-s";
+            const skip = el("button", skipped ? nt("Use", "使用") : nt("Skip", "略過"));
+            skip.type = "button";
+            skip.className = "cc-ov-skip";
+            skip.addEventListener("click", e => { e.preventDefault(); comicToggleSkip(set, c.name); });
+            row.append(box, dots, title, state, skip);
+            rows.append(row);
+        }
+        if (chosen.size) {
+            const act = dlbBox(lc.body, "div", "cx-chips");
+            textButton(act, nt("Download the " + chosen.size + " ticked", "下載已勾選的 " + chosen.size + " 章"), () => { dlb.comicMode = "chosen"; downloadsRender(); st.root?.querySelector("#cnr-downloads .cc-comic-plan-card")?.scrollIntoView({ block: "center", behavior: "smooth" }); }, "chip");
+            textButton(act, nt("Clear ticks", "清除勾選"), () => { chosen.clear(); downloadsRender(); }, "chip");
+        }
+        void src;
+    }
+
+
+    // =====================================
+    // Activity: everything the reader is doing, in one place
+    // =====================================
+    // A panel (Shift+Q, the More menu, Ctrl+K, Downloads → Activity) with three tabs:
+    //   Tasks    what is running, waiting or just finished, each with its progress, its steps when it has some, how long
+    //            it has run, and Stop; "Stop all"; finished ones can be cleared.
+    //   Log      what happened during this visit, newest first. Standard shows it in words; Developer shows the same events
+    //            as level, code and key=value data. Filter by kind or by problems; save it as a text file.
+    //   Services what the reader talks to (launcher, picture reader, voice server, 包子漫畫, the novel site, the AI background,
+    //            Bilibili), checked while the tab is open.
+    // Nothing here is stored: it is for this visit.
+
+    const act = { log: [], panel: null, timer: 0, tab: "tasks", filter: "all", level: "all", dev: false, lastAi: "", lastNote: "", seen: new Map(), done: [], open: new Set(), services: null, servicesAt: 0, newest: true, side: "right" };
+    const ACT_GROUPS = { comic: nt("Comic", "漫畫"), download: nt("Downloads", "下載"), voice: nt("Voice", "朗讀"), ai: nt("AI background", "AI 背景"), reader: nt("Reader", "閱讀器") };
+    const ACT_ICON = { comic: "漫", download: "存", voice: "聲", ai: "AI", reader: "書" };
+    const ACT_KEEP = 1000;
+
+    // kind: info | warn | error | debug. code: a short dotted name ("comic.match.done"). data: key=value details.
+    function actLog(group, text, kind = "info", code = "", data = null) {
+        text = String(text || "").trim();
+        if (!text) return;
+        const last = act.log[act.log.length - 1];
+        if (last && last.text === text && last.group === group && last.code === code) { last.t = Date.now(); last.n = (last.n || 1) + 1; }
+        else act.log.push({ t: Date.now(), group, text, kind, code: code || group + "." + (kind === "error" ? "error" : "event"), data });
+        if (act.log.length > ACT_KEEP) act.log.splice(0, act.log.length - ACT_KEEP);
+        if (act.panel?.classList.contains("open")) actRender();
+    }
+
+    // What other parts report goes to the log too: the reader's own messages, the AI background, the comic panel's notes.
+    try { const was = setStatus; setStatus = function (message, kind) { actLog("reader", message, kind === "error" ? "error" : "info", "reader.status"); return was.apply(this, arguments); }; } catch { /* fine */ }
+    try { const was = aiMessage; aiMessage = function (message) { act.lastAi = message; if (!/^(Waiting for chapter…|Disabled)$/.test(message)) actLog("ai", message, /error|unavailable/i.test(message) ? "error" : "info", "ai.status"); return was.apply(this, arguments); }; } catch { /* fine */ }
+    try {
+        const was = compNote;
+        compNote = function (text) {
+            // Progress lines ("… 12 of 40") change many times a second: only what is said when the work is over is logged.
+            if (!(comp.busy || comp.hunting || comp.scenesBusy) && text && text !== act.lastNote) { act.lastNote = text; actLog("comic", text, /could not|failed|error|not found/i.test(text) ? "error" : "info", "comic.note"); }
+            return was.apply(this, arguments);
+        };
+    } catch { /* fine */ }
+
+    // ---------- Tasks ----------
+    // Everything running right now: { id, group, name, book, detail, fraction?, steps?, stop?, state }.
+    function actRunning() {
+        const rows = [];
+        const add = row => rows.push({ state: "running", ...row });
+        const book = (() => { try { return bookTitle(); } catch { return ""; } })();
+        try {
+            if (compAllState.running) {
+                const order = ["read", "scenes", "novel", "match"];
+                const at = order.indexOf(compAllState.stage);
+                const names = { read: nt("Read the text", "讀取文字"), scenes: nt("Cut scenes", "切分場景"), novel: nt("Load novel text", "載入小說文字"), match: nt("Match and place", "比對並放置") };
+                add({ id: "comic.match", group: "comic", name: compAllState.quiet ? nt("Match the comic ahead", "預先比對漫畫") : nt("Match the comic", "比對漫畫"), book: compAllState.set || book,
+                    detail: comp.allNote, fraction: ((compAllState.at || 0) + Math.max(0, at) / order.length) / Math.max(1, compAllState.count || 1),
+                    count: (compAllState.at || 0) + "/" + (compAllState.count || 0),
+                    steps: order.map((k, i) => ({ name: names[k], state: i < at ? "done" : i === at ? "running" : "waiting", note: i === at ? compAllState.title : "" })),
+                    stop: () => { compAllState.stop = true; } });
+            } else {
+                if (comp.busy) add({ id: "comic.link", group: "comic", name: nt("Link the comic", "連結漫畫"), book: comp.set, detail: comp.workNote || comp.note });
+                if (comp.scenesBusy) add({ id: "comic.scenes", group: "comic", name: nt("Cut scenes", "切分場景"), book: comp.set, detail: comp.workNote || comp.note });
+                if (comp.hunting) add({ id: "comic.next", group: "comic", name: nt("Choose the next comic chapter", "判斷下一個漫畫章節"), book: comp.set, detail: comp.workNote });
+            }
+            if (comicDl.running) add({ id: "comic.dl", group: "comic", name: nt("Download the comic", "下載漫畫"), book: comicSource()?.title || book, detail: comicDl.progress, fraction: comicDl.fraction, count: (comicDl.chapterAt + 1) + "/" + comicDl.chapterCount, stop: () => { comicDl.stop = true; } });
+            else if (Date.now() < (comicDl.blockedUntil || 0)) add({ id: "comic.dl.paused", group: "comic", name: nt("Comic downloads paused", "漫畫下載已暫停"), book: comicSource()?.title || book, detail: comicBlockedText(), state: "paused", retry: () => { comicDl.blockedUntil = 0; comicDl.aheadAt = 0; actLog("comic", nt("Trying 包子漫畫 again", "重新嘗試包子漫畫"), "info", "comic.dl.retry"); } });
+            else if (/waiting for your answer|等待你的回答/.test(comicDl.aheadWhy || "")) add({ id: "comic.ask", group: "comic", name: nt("Download the comic ahead", "預先下載漫畫"), book: comicSource()?.title || comp.set || book, detail: comicDl.aheadWhy, state: "paused" });
+            if (comp.pre) add({ id: "comic.ocr", group: "comic", name: nt("Read the pictures ahead", "預先讀取圖片文字"), book: comp.set, detail: comp.preNote || comp.pre.title });
+            if (comp.loadingAhead) add({ id: "novel.ahead", group: "reader", name: nt("Load the next novel chapter", "載入下一章小說"), book, detail: "" });
+        } catch { /* the comic part is not running */ }
+        try {
+            const job = narr.job;
+            if (job && !job.finished) add({ id: "voice.save", group: "voice", name: nt("Save narration", "儲存朗讀"), book, detail: nt(`Chapter ${job.chapter} of ${job.chapters} · ${job.done} of ${job.total} sentences`, `第 ${job.chapter}/${job.chapters} 章 · ${job.done}/${job.total} 句`), fraction: job.total ? job.done / job.total : 0, count: job.chapter + "/" + job.chapters, stop: () => { job.stop = true; } });
+        } catch { /* fine */ }
+        try { if (appPack.state === "running") add({ id: "text.save", group: "download", name: nt("Save the text", "儲存文字"), book, detail: nt(`${appPack.done} of ${appPack.total}`, `${appPack.done} / ${appPack.total}`), fraction: appPack.total ? appPack.done / appPack.total : 0, count: appPack.done + "/" + appPack.total, stop: () => { appPack.stop = true; } }); } catch { /* fine */ }
+        try { const n = offline.queue.length + (offline.running ? 1 : 0); if (n) add({ id: "audio", group: "download", name: nt("Bilibili audio", "Bilibili 音訊"), book, detail: nt(`${plural(n, "part")} downloading or waiting`, `${n} 個分P下載中或等待中`) }); } catch { /* fine */ }
+        try { if (cfg.aiBackground && act.lastAi && /queued|running|pending|processing|generat|starting/i.test(act.lastAi)) add({ id: "ai", group: "ai", name: nt("AI background", "AI 背景"), book, detail: act.lastAi }); } catch { /* fine */ }
+        try { if (st.active && st.playing && !st.paused) add({ id: "voice.play", group: "voice", name: nt("Reading aloud", "朗讀中"), book, detail: (st.queue[st.index]?.text || "").slice(0, 40), state: "quiet" }); } catch { /* fine */ }
+        // Started-at times, and finished tasks (those that were running and are gone now).
+        const now = Date.now();
+        for (const r of rows) { if (!act.seen.has(r.id)) act.seen.set(r.id, { since: now, row: r }); else act.seen.get(r.id).row = r; r.since = act.seen.get(r.id).since; }
+        for (const [id, s] of [...act.seen]) {
+            if (rows.some(r => r.id === id)) continue;
+            act.seen.delete(id);
+            if (s.row.state !== "quiet" && now - s.since > 1500) act.done.unshift({ ...s.row, state: "done", ended: now, since: s.since });
+        }
+        act.done = act.done.slice(0, 12);
+        return rows;
+    }
+    const actAgo = t => { const s = Math.round((Date.now() - t) / 1000); return s < 60 ? nt(s + " s", s + " 秒") : s < 3600 ? nt(Math.round(s / 60) + " min", Math.round(s / 60) + " 分") : nt(Math.round(s / 3600) + " h", Math.round(s / 3600) + " 小時"); };
+    const actClock = ms => { const s = Math.max(0, Math.round(ms / 1000)); return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0"); };
+
+    // ---------- Services ----------
+    async function actServices(force) {
+        if (!force && act.services && Date.now() - act.servicesAt < 30000) return;
+        act.servicesAt = Date.now();
+        const out = [];
+        const timed = async f => { const t = performance.now(); try { const v = await f(); return { ok: true, v, ms: Math.round(performance.now() - t) }; } catch (e) { return { ok: false, e: String(e.message || e), ms: Math.round(performance.now() - t) }; } };
+        const launcher = await timed(() => compGet("/__visual/list"));
+        out.push({ name: nt("Launcher", "啟動程式"), state: launcher.ok ? "ok" : "off", detail: launcher.ok ? nt("answered in " + launcher.ms + " ms · " + (launcher.v?.length || 0) + " comics", launcher.ms + " 毫秒回應 · 漫畫 " + (launcher.v?.length || 0) + " 部") : nt("not running (start reader_launcher.py)", "未執行（請啟動 reader_launcher.py）"), check: true });
+        if (launcher.ok) {
+            const r = await timed(() => compGet("/__visual/ocr-status?set=_&chapter=_"));
+            const v = r.v || {};
+            out.push({ name: nt("Picture reader", "圖片文字讀取器"), state: v.available ? "ok" : "warn", detail: v.available ? nt(compEngineName(v.available) + " installed", "已安裝 " + compEngineName(v.available)) : nt("none installed (see the setup note)", "未安裝（見安裝說明）") });
+        }
+        const voice = await timed(() => narrServerUp(true));
+        out.push({ name: nt("Voice server", "語音伺服器"), state: voice.ok && voice.v ? "ok" : "off", detail: voice.ok && voice.v ? nt("Edge TTS answered", "Edge TTS 有回應") : nt("not found (127.0.0.1:8765)", "找不到（127.0.0.1:8765）"), check: true });
+        try {
+            const src = comicSource();
+            out.push({ name: "包子漫畫", state: !src ? "idle" : Date.now() < (comicDl.blockedUntil || 0) ? "warn" : "ok", detail: !src ? nt("no comic set for this book", "本書未設定漫畫") : Date.now() < (comicDl.blockedUntil || 0) ? comicBlockedText() : nt("using " + comicBase().replace("https://", ""), "使用 " + comicBase().replace("https://", "")), retry: Date.now() < (comicDl.blockedUntil || 0) });
+        } catch { /* fine */ }
+        try { out.push({ name: nt("Novel site", "小說網站"), state: "ok", detail: location.hostname }); } catch { /* fine */ }
+        out.push({ name: nt("AI background", "AI 背景"), state: cfg.aiBackground ? (/error|unavailable/i.test(act.lastAi) ? "warn" : "ok") : "idle", detail: cfg.aiBackground ? (act.lastAi || nt("on", "開啟")) : nt("off in Settings", "已在設定中關閉") });
+        try { const n = offline.queue.length + (offline.running ? 1 : 0); out.push({ name: nt("Bilibili audio", "Bilibili 音訊"), state: n ? "ok" : "idle", detail: n ? nt(n + " parts downloading or waiting", n + " 個分P下載中或等待中") : nt("nothing waiting", "沒有等待中的項目") }); } catch { /* fine */ }
+        act.services = out;
+        if (act.panel?.classList.contains("open")) { act.body.dataset.sig = ""; actRender(); }
+    }
+
+    // ---------- The panel ----------
+    const ACT_PREFS = "cnr-activity-prefs-v1";
+    function actPrefs(patch) {
+        let p = {};
+        try { p = JSON.parse(GM_getValue(ACT_PREFS, "{}")) || {}; } catch { /* fine */ }
+        if (patch) { p = { ...p, ...patch }; try { GM_setValue(ACT_PREFS, JSON.stringify(p)); } catch { /* fine */ } }
+        act.newest = p.newest !== false;
+        if (act.panel) act.side = dockSide(act.panel);
+        return p;
+    }
+    function actInstall() {
+        if (act.panel?.isConnected || !st.root) return;
+        const panel = drawer("cnr-activity", nt("Activity", "活動"));
+        const body = el("div");
+        body.className = "cnr-nav-list cx-act";
+        panel.append(body);
+        drawerDock(panel, { side: "right", width: 460, min: 340 });
+        panel.addEventListener("cnr-dock", e => { act.side = e.detail.side; body_reset(); });
+        panel.addEventListener("keydown", e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); panel.classList.remove("open"); } });
+        st.root.append(panel);
+        act.panel = panel;
+        act.body = body;
+        actPrefs();
+    }
+    function actOpen(tab) {
+        actInstall();
+        if (!act.panel) return;
+        const open = typeof tab === "string" ? true : !act.panel.classList.contains("open");
+        if (typeof tab === "string") act.tab = tab;
+        if (open) void act.panel.offsetWidth;
+        act.panel.classList.toggle("open", open);
+        clearInterval(act.timer);
+        if (open) { act.body.dataset.sig = ""; actRender(); act.timer = setInterval(() => { if (!act.panel?.classList.contains("open")) return clearInterval(act.timer); actRender(); }, 1000); }
+    }
+    function actTime(t) { const d = new Date(t); return [d.getHours(), d.getMinutes(), d.getSeconds()].map(n => String(n).padStart(2, "0")).join(":"); }
+    const actData = d => d ? Object.entries(d).filter(([, v]) => v !== undefined && v !== "").map(([k, v]) => k + "=" + (typeof v === "string" && /\s/.test(v) ? JSON.stringify(v) : v)).join(" ") : "";
+    function actSave() {
+        const text = act.log.map(e => `${new Date(e.t).toISOString()} ${e.kind.toUpperCase().padEnd(5)} ${e.code} ${e.text}${e.n > 1 ? " ×" + e.n : ""}${e.data ? " | " + actData(e.data) : ""}`).join("\n");
+        const a = el("a");
+        a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+        a.download = "reader-activity-" + new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-") + ".txt";
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    }
+    function actRender(force) {
+        const body = act.body;
+        if (!body) return;
+        // Redrawing would close a drop-down list that is open: wait until it is closed.
+        if (!force && document.activeElement?.tagName === "SELECT" && body.contains(document.activeElement)) return;
+        const rows = actRunning();
+        if (act.tab === "services") actServices();
+        const sig = JSON.stringify([act.tab, act.newest, act.side, act.dev, act.filter, act.level, [...act.open], rows.map(r => [r.id, r.detail, Math.round((r.fraction || 0) * 100), r.steps?.map(s => s.state).join()]), act.done.length, act.log.length, act.log[act.log.length - 1]?.t, act.services?.map(s => s.state + s.detail).join(), Math.floor(Date.now() / 5000)]);
+        if (body.dataset.sig === sig) return;
+        body.dataset.sig = sig;
+        const scroller = body.closest(".cx-drawer") || body;
+        const keep = body.querySelector(".cx-act-log")?.scrollTop || 0;
+        const out = document.createDocumentFragment();
+        // Summary and tabs
+        const running = rows.filter(r => r.state === "running").length, paused = rows.filter(r => r.state === "paused").length;
+        const problems = act.log.filter(e => e.kind === "error").length;
+        const top = dlbBox(out, "div", "cx-act-top");
+        const chips = dlbBox(top, "div", "cx-act-chips");
+        dlbBox(chips, "span", "cx-act-chip" + (running ? " is-live" : ""), nt(running + " running", running + " 進行中"));
+        if (paused) dlbBox(chips, "span", "cx-act-chip is-warn", nt(paused + " paused", paused + " 已暫停"));
+        if (problems) dlbBox(chips, "span", "cx-act-chip is-error", nt(problems + " problem" + (problems === 1 ? "" : "s"), problems + " 個問題"));
+        const stoppable = rows.filter(r => r.stop);
+        if (stoppable.length) textButton(top, nt("Stop all", "全部停止"), () => { for (const r of stoppable) r.stop(); actLog("reader", nt("Stopped everything that was running", "已停止所有進行中的工作"), "warn", "activity.stop_all"); }, "chip");
+        const sideSeg = dlbBox(top, "div", "cx-act-mode cx-act-side");
+        sideSeg.setAttribute("role", "group");
+        sideSeg.setAttribute("aria-label", nt("Panel side", "面板位置"));
+        for (const [v, name] of [["left", nt("Left", "左")], ["right", nt("Right", "右")]]) {
+            const b = button(sideSeg, name, () => { dockSetSide(act.panel, v); });
+            b.setAttribute("aria-pressed", String(act.side === v));
+        }
+        const tabs = dlbBox(out, "div", "cx-act-tabs");
+        for (const [id, name] of [["tasks", nt("Tasks", "工作")], ["log", nt("Log", "紀錄")], ["services", nt("Services", "服務")]]) {
+            const b = button(tabs, name, () => { act.tab = id; body_reset(); });
+            b.setAttribute("aria-pressed", String(act.tab === id));
+        }
+        if (act.tab !== "services") {
+            const order = textButton(tabs, act.newest ? nt("Newest first", "最新在上") : nt("Oldest first", "最舊在上"), () => { actPrefs({ newest: !act.newest }); body_reset(); }, "chip");
+            order.classList.add("cx-act-order");
+            order.title = nt("Change the order", "切換排序");
+            order.setAttribute("aria-label", order.textContent + " · " + order.title);
+        }
+        if (act.tab === "tasks") actTasks(out, rows);
+        else if (act.tab === "log") actLogView(out);
+        else actServicesView(out);
+        const y = scroller.scrollTop;
+        body.replaceChildren(out);
+        scroller.scrollTop = y;
+        const again = body.querySelector(".cx-act-log");
+        if (again) again.scrollTop = keep;
+    }
+    function actTaskCard(parent, r) {
+        const card = dlbBox(parent, "div", "cx-act-task is-" + r.group + " is-" + r.state + (r.steps ? " has-steps" : ""));
+        const head = dlbBox(card, "div", "cx-act-head");
+        dlbBox(head, "span", "cx-act-icon", ACT_ICON[r.group] || "•");
+        const words = dlbBox(head, "div", "cx-book-words");
+        words.append(el("strong", r.name), el("small", [r.book, r.state === "done" ? nt("done " + actAgo(r.ended) + " ago", actAgo(r.ended) + "前完成") : ""].filter(Boolean).join(" · ")));
+        const status = dlbBox(head, "span", "cx-act-status", r.state === "running" ? nt("Running", "進行中") + (r.fraction !== undefined ? " · " + Math.round(100 * r.fraction) + "%" : "") : r.state === "paused" ? nt("Paused", "已暫停") : r.state === "done" ? nt("Done", "完成") : nt("Now", "目前"));
+        void status;
+        if (r.fraction !== undefined && r.state === "running") { const bar = dlbBox(card, "div", "cx-narr-bar"); const i = el("i"); i.style.width = Math.round(100 * Math.max(0, Math.min(1, r.fraction))) + "%"; bar.append(i); }
+        if (r.detail && r.state !== "done") {
+            const line = dlbBox(card, "div", "cx-act-detail");
+            dlbBox(line, "span", "", r.detail);
+            if (r.count) dlbBox(line, "span", "cx-act-count", r.count);
+        }
+        if (r.steps) {
+            const steps = dlbBox(card, "div", "cx-act-steps");
+            for (const s of r.steps) {
+                const row = dlbBox(steps, "div", "cx-act-step is-" + s.state);
+                dlbBox(row, "i", "");
+                dlbBox(row, "span", "", s.name + (s.note ? " · " + s.note : ""));
+                dlbBox(row, "small", "", s.state === "done" ? nt("done", "完成") : s.state === "running" ? nt("running", "進行中") : nt("waiting", "等待"));
+            }
+        }
+        if (r.state !== "done" && r.state !== "quiet") {
+            const meta = dlbBox(card, "div", "cx-act-meta");
+            meta.append(el("span", nt("Running for ", "已進行 ") + actClock(Date.now() - (r.since || Date.now()))));
+            const btns = dlbBox(meta, "span", "cx-act-btns");
+            textButton(btns, nt("Its log", "它的紀錄"), () => { act.tab = "log"; act.filter = r.group; body_reset(); }, "chip");
+            if (r.retry) textButton(btns, nt("Try now", "立即重試"), () => { r.retry(); body_reset(); }, "chip");
+            if (r.stop) textButton(btns, nt("Stop", "停止"), () => { r.stop(); actLog(r.group, nt("Asked to stop: ", "已要求停止：") + r.name, "warn", "task.stop", { task: r.id }); }, "chip").classList.add("cx-act-stop");
+        }
+    }
+    const body_reset = () => { if (act.body) act.body.dataset.sig = ""; actRender(true); };
+    function actTasks(out, rows) {
+        const list = dlbBox(out, "div", "cx-act-tasks");
+        if (!rows.filter(r => r.state !== "quiet").length) dlbBox(list, "p", "cx-act-empty", nt("Nothing is running.", "目前沒有進行中的工作。"));
+        const by = (a, b) => (act.newest ? (b.since || 0) - (a.since || 0) : (a.since || 0) - (b.since || 0));
+        for (const r of rows.slice().sort(by)) actTaskCard(list, r);
+        if (act.done.length) {
+            dlbBox(list, "div", "cx-act-sub", nt("Finished", "已完成"));
+            for (const r of act.done.slice().sort((a, b) => (act.newest ? (b.ended || 0) - (a.ended || 0) : (a.ended || 0) - (b.ended || 0)))) actTaskCard(list, r);
+            textButton(dlbBox(list, "div", "cx-act-foot"), nt("Clear finished", "清除已完成"), () => { act.done = []; body_reset(); }, "chip");
+        }
+    }
+    function actLogView(out) {
+        const bar = dlbBox(out, "div", "cx-act-bar");
+        const mode = dlbBox(bar, "div", "cx-act-mode");
+        for (const [v, name] of [[false, nt("Standard", "一般")], [true, nt("Developer", "開發者")]]) {
+            const b = button(mode, name, () => { act.dev = v; body_reset(); });
+            b.setAttribute("aria-pressed", String(act.dev === v));
+        }
+        const pick = el("select");
+        pick.className = "cx-select";
+        pick.setAttribute("aria-label", nt("Show", "顯示"));
+        for (const [v, name] of [["all", nt("Everything", "全部")], ...Object.entries(ACT_GROUPS)]) { const o = el("option", name); o.value = v; pick.append(o); }
+        pick.value = act.filter;
+        pick.addEventListener("change", () => { act.filter = pick.value; pick.blur(); body_reset(); });
+        pick.addEventListener("blur", () => setTimeout(() => actRender(), 0));
+        bar.append(pick);
+        const save = iconButton(bar, "download", nt("Save the log as a text file", "將紀錄存成文字檔"), actSave, "mini");
+        void save;
+        const levels = dlbBox(out, "div", "cx-act-chips");
+        const by = k => act.log.filter(e => (act.filter === "all" || e.group === act.filter) && (k === "all" || e.kind === k)).length;
+        for (const [k, name, cls] of [["all", nt("All", "全部"), ""], ["error", nt("Problems", "問題"), "is-error"], ["warn", nt("Warnings", "警告"), "is-warn"]]) {
+            const b = button(levels, name + " " + by(k), () => { act.level = k; body_reset(); });
+            b.className = "cx-act-chip " + cls + (act.level === k ? " is-on" : "");
+        }
+        const list = dlbBox(out, "div", "cx-act-log" + (act.dev ? " is-dev" : ""));
+        const shown = act.log.filter(e => (act.filter === "all" || e.group === act.filter) && (act.level === "all" || e.kind === act.level) && (act.dev || e.kind !== "debug")).slice();
+        if (act.newest) shown.reverse();
+        if (!shown.length) dlbBox(list, "div", "cx-act-empty", nt("Nothing yet.", "尚無紀錄。"));
+        for (const e of act.newest ? shown.slice(0, 400) : shown.slice(-400)) {
+            const line = dlbBox(list, "div", "cx-act-line is-" + e.kind);
+            if (act.dev) {
+                line.append(Object.assign(el("time", actTime(e.t)), { className: "cx-act-t" }), Object.assign(el("b", e.kind.toUpperCase()), { className: "cx-act-lv" }), Object.assign(el("span", e.code), { className: "cx-act-code" }));
+                const rest = el("span", actData(e.data) || e.text);
+                rest.className = "cx-act-data";
+                line.append(rest);
+                if (e.n > 1) line.append(el("span", " ×" + e.n));
+            } else {
+                dlbBox(line, "i", "cx-act-mark");
+                const words = dlbBox(line, "div", "cx-act-words");
+                words.append(el("span", e.text + (e.n > 1 ? " ×" + e.n : "")));
+                words.append(Object.assign(el("small", (ACT_GROUPS[e.group] || e.group)), { className: "cx-act-group is-" + e.group }));
+                dlbBox(line, "time", "cx-act-t", actTime(e.t).slice(0, 5));
+            }
+        }
+        dlbBox(out, "p", "cx-act-note", nt("Kept for this visit only: the last " + ACT_KEEP + " events.", "只保留本次使用期間最近 " + ACT_KEEP + " 筆。"));
+    }
+    function actServicesView(out) {
+        dlbBox(out, "p", "cx-act-note", nt("What the reader talks to, checked every 30 seconds while this tab is open.", "閱讀器使用的服務，此分頁開啟時每 30 秒檢查一次。"));
+        const list = dlbBox(out, "div", "cx-act-services");
+        if (!act.services) dlbBox(list, "p", "cx-act-empty", nt("Checking…", "檢查中…"));
+        for (const s of act.services || []) {
+            const row = dlbBox(list, "div", "cx-act-svc is-" + s.state);
+            dlbBox(row, "i", "");
+            const words = dlbBox(row, "div", "cx-book-words");
+            words.append(el("strong", s.name), el("small", s.detail || ""));
+            if (s.check) textButton(row, nt("Check", "檢查"), () => actServices(true), "chip");
+            if (s.retry) textButton(row, nt("Try now", "立即重試"), () => { comicDl.blockedUntil = 0; comicDl.aheadAt = 0; actServices(true); }, "chip");
+        }
+    }
+
+
+    // =====================================
+    // The GitHub library, from the reader (app only)
+    // =====================================
+    // The shelf page syncs books and your place. The reader adds two things: your place is sent as a page is left,
+    // and narration can be synced one book at a time from Downloads > Narration, so a book narrated on the computer
+    // plays on the phone with no server. A chapter's narration is one file; the voice is part of its path.
+
+    const gsync = { busy: false, note: "", at: 0 };
+    const gsyncOn = () => !!(window.__cnrStandalone && window.CNRSync?.configured());
+
+    function gsyncStart() {
+        if (!gsyncOn()) return;
+        document.addEventListener("visibilitychange", () => {
+            if (document.visibilityState === "hidden" && Date.now() - gsync.at > 20000) { gsync.at = Date.now(); CNRSync.quickPosition(); }
+        });
+    }
+
+    // One chapter's clips as a single binary file: [4-byte header length][header JSON][audio of each clip in order].
+    function narrBinPack(clips) {
+        const head = new TextEncoder().encode(JSON.stringify({ format: "cnr-narr-bin", v: 1, voice: cfg.voice, text: narrTextRules(), clips: clips.map(c => ({ key: c.key, mime: c.mime, boundaries: c.boundaries || [], voice: c.voice, len: c.bytes.byteLength })) }));
+        const out = new Uint8Array(4 + head.length + clips.reduce((n, c) => n + c.bytes.byteLength, 0));
+        new DataView(out.buffer).setUint32(0, head.length);
+        out.set(head, 4);
+        let at = 4 + head.length;
+        for (const c of clips) { out.set(new Uint8Array(c.bytes), at); at += c.bytes.byteLength; }
+        return out;
+    }
+    function narrBinParse(buffer) {
+        const view = new DataView(buffer), size = view.getUint32(0);
+        const head = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 4, size)));
+        if (head.format !== "cnr-narr-bin") throw new Error("not a narration file");
+        let at = 4 + size;
+        narrApplyRules(head.text);
+        return head.clips.map(c => { const bytes = buffer.slice(at, at + c.len); at += c.len; return { key: c.key, bytes, mime: c.mime, boundaries: c.boundaries || [], voice: c.voice || head.voice, at: Date.now() }; });
+    }
+
+    // Sends the chapters saved here that GitHub lacks, and brings in the ones saved elsewhere (in this voice).
+    async function gsyncNarration(source) {
+        if (gsync.busy || !gsyncOn() || !source?.local) return;
+        gsync.busy = true;
+        const say = text => { gsync.note = text; downloadsRefresh(); };
+        let sent = 0, got = 0, skipped = 0;
+        try {
+            say(nt("Connecting to GitHub…", "連接 GitHub…"));
+            const prefix = `narration/${source.id}/${cfg.voice}/`;
+            const remote = new Set([...await CNRSync.tree()].map(([path]) => path).filter(p => p.startsWith(prefix) && p.endsWith(".bin")).map(p => p.slice(prefix.length, -4)));
+            narr.cov = {};
+            const cover = await narrCoverage(source);
+            const title = new Map(source.chapters.map(c => [c.id, c.title]));
+            for (const c of source.chapters) {
+                if (!cover.done.has(c.id) || remote.has(c.id)) continue;
+                const text = await source.local(c.id), keys = narrSentences(text || []).map(s => narrKey(s));
+                const clips = await narrClips(keys);
+                if (!keys.length || clips.length !== keys.length) { skipped++; continue; }
+                say(nt(`Sending ${title.get(c.id) || c.id} (${sent + 1})…`, `傳送 ${title.get(c.id) || c.id}（第 ${sent + 1} 章）…`));
+                await CNRSync.put(`${prefix}${c.id}.bin`, narrBinPack(clips), null, `Narration: ${source.title} ${c.id}`);
+                sent++;
+            }
+            for (const c of source.chapters) {
+                if (cover.done.has(c.id) || !remote.has(c.id)) continue;
+                say(nt(`Downloading ${title.get(c.id) || c.id}…`, `下載 ${title.get(c.id) || c.id}…`));
+                await narrPutRaw(narrBinParse(await CNRSync.getBytes(`${prefix}${c.id}.bin`)));
+                got++;
+            }
+            narr.cov = {};
+            say(sent || got ? nt(`Done: ${plural(sent, "chapter")} sent, ${plural(got, "chapter")} downloaded.`, `完成：傳送 ${sent} 章，下載 ${got} 章。`) + (skipped ? nt(` ${skipped} not complete, left for later.`, ` ${skipped} 章未完成，留待之後。`) : "")
+                : nt("Already up to date for this voice.", "此語音已是最新。"));
+        } catch (error) { say(nt("Sync stopped: ", "同步中斷：") + error.message + (sent || got ? nt(` (${sent} sent, ${got} downloaded first)`, `（已傳送 ${sent}、下載 ${got}）`) : "")); }
+        gsync.busy = false;
+        downloadsRefresh();
+    }
+
+    function gsyncCard(source) {
+        const card = el("section");
+        card.className = "cx-book-card open cx-gsync-card";
+        const head = el("div"), words = el("div"), body = el("div"), row = el("div");
+        head.className = "cx-book-head"; words.className = "cx-book-words"; body.className = "cx-book-body"; row.className = "cx-chips";
+        const on = gsyncOn();
+        words.append(Object.assign(el("strong", nt("Sync with GitHub", "與 GitHub 同步")), { className: "cx-book-title" }),
+            el("small", on ? nt(`Connected to ${CNRSync.config().repo}`, `已連接 ${CNRSync.config().repo}`) : nt("Not set up on this device", "此裝置尚未設定")));
+        const dot = el("span"); dot.className = "cx-inbox-dot " + (on ? "ok" : "");
+        head.append(words, dot);
+        const note = text => body.append(Object.assign(el("p", text), { className: "cx-history-hint" + pend(text) }));
+        if (!on) note(nt("Set it up on the app's home page (the shelf): choose a private repository and paste an access token. Then narration, books and your place can follow you to your other devices.", "請在 App 首頁（書架）設定：選擇私人儲存庫並貼上存取權杖。之後朗讀、書籍與閱讀位置就能同步到其他裝置。"));
+        else {
+            note(nt("Sends this book's saved narration to your private repository and brings in what you saved on other devices, for the current voice.", "把本書已儲存的朗讀傳到私人儲存庫，並取回其他裝置儲存的朗讀（目前語音）。"));
+            if (gsync.note) note(gsync.note);
+            textButton(row, gsync.busy ? nt("Syncing…", "同步中…") : nt("Sync narration", "同步朗讀"), () => gsyncNarration(source), "primary").disabled = gsync.busy || !source;
+        }
+        body.append(row);
+        card.append(head, body);
+        return card;
+    }
+
+    // =====================================
+    // The offline app's own pages
+    // =====================================
+    // The app's chapter pages carry their own copy of the reader (reader.js, made from this same script), so
+    // there it opens by itself and closing it goes back to the bookshelf.
+    function appModeStart() {
+        if (document.querySelector('meta[name="cnr-app"]')?.content !== "book") return;
+        const library = new URL("../../", location.href).href;
+        window.__cnrApp = { exit() { location.href = library; } };
+        let tries = 0;
+        const open = () => {
+            const launch = document.getElementById("cnr-launch");
+            if (launch) launch.click();
+            else if (++tries < 60) setTimeout(open, 100);
+        };
+        open();
+    }
+
+
     appModeStart();
+    inboxStart();
+    gsyncStart();
+    companionStart();
 })();
