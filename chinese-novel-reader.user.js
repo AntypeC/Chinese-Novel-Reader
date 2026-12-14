@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Chinese Novel Reader + Edge TTS
 // @namespace    local.novelreader
-// @version      3.30.33
+// @version      3.30.43
 // @description  Continuous novel reader with dialogue grouping, adjustable gaps and TTS prefetch
 // @match        *://*.ixdzs.tw/*
 // @match        *://*.ixdzs8.com/*
@@ -157,7 +157,8 @@
         aiBackground: false,
         aiPrefetch: true,
         textLayout: "classic", chapterTitlePosition: "left",
-        sentenceClick: "play", volume: 100, muted: false, repeatSentence: 1,
+        sentenceClick: "play", volume: 100, muted: false, repeatSentence: 1, edgeAttempts: 5,
+        highlightLook: "box", highlightStrength: 100, focusFade: 70, followStyle: "center", calmMotion: false, comfortReading: false, comfortSaved: null, eyeRest: 0,
         scriptConvert: "off", dim: 0, warmth: 0, focusMode: false, paragraphIndent: true, justifyText: false,
         resumePosition: true, pinControls: false, playerExpanded: false, showPinyinLine: false,
         autoScrollSpeed: 40, autoPageSeconds: 20, tapZones: true, panelStyle: "glass", glassOpacity: 62, progressLine: true, railCollapsed: false, companionMode: "follow", companionPics: true, companionNear: true, companionCatchUp: true, companionMarks: true, ambientOn: false, ambientFrom: "both", ambientDirection: "edges", ambientIntensity: 27, ambientSpread: 260, ambientStrip: 60, ambientMotion: "smooth", ambientReadable: true, companionStack: true, companionPrefetch: true, companionAutoLink: true, companionAutoPlace: true, panelMotion: "smooth", companionLoadAhead: 2, companionMatchAhead: 3, comicAhead: 3, companionSide: "right", settingsSide: "right", panelsPush: true, picScale: 100, picArrive: "drop", picLayout: "between", picSide: "alternate", picFloatWidth: 42, picColumnWidth: 340, picFrame: "rounded", picButtons: "always", picChapterMotion: "fade", picFoundMotion: "ring", companionPicWidth: 60, companionPicHeight: 60, companionRibbon: true, browserVoice: "", floatingButtons: true, selectionToolbar: "icons",
@@ -446,7 +447,7 @@
         ["auto", "Saved Edge voice, then browser", "已儲存 Edge 語音，其次瀏覽器", "Plays saved narration; the browser voice for the rest"],
         ["browser", "Browser", "瀏覽器", "Voices built into this browser"]
     ] : [
-        ["auto", "Automatic", "自動", "Edge first, browser voice if Edge fails"],
+        ["auto", "Automatic", "自動", "Edge first; if Edge fails, the browser voice takes over"],
         ["edge", "Edge only", "僅 Edge", "Local Edge TTS server"],
         ["melo", "MeloTTS", "MeloTTS", "Offline, on your GPU"],
         ["browser", "Browser", "瀏覽器", "Voices built into this browser"]
@@ -477,7 +478,8 @@
         high: { gestureThreshold: 40, gestureActivation: 3, gestureResistance: 70, gestureCommit: 35, gestureRelease: 200 }
     };
     const clampNumber = (value, min, max) => Math.max(min, Math.min(max, value));
-    const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+    // Calm motion (Settings › Appearance) asks for the same as the system setting.
+    const reducedMotion = () => !!cfg.calmMotion || matchMedia("(prefers-reduced-motion: reduce)").matches;
     const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2);
 
     // The reading library (bookmarks, notes, positions, history, time read, which sites hold which book) is kept
@@ -597,7 +599,12 @@
     function findSentence(items, line, quote) {
         const variants = quoteVariants(quote);
         const matches = node => variants.includes(node?.textContent.trim());
-        return (matches(items[line]) ? items[line] : items.find(matches)) || looseSentence(items, quote) || null;
+        if (matches(items[line])) return items[line];
+        // The passage moved (a filter removed or added lines before it): when its words occur more than once, the
+        // occurrence nearest the saved line is the one that was marked, not the first in the chapter.
+        let best = -1;
+        items.forEach((node, i) => { if (matches(node) && (best < 0 || Math.abs(i - line) < Math.abs(best - line))) best = i; });
+        return (best >= 0 ? items[best] : null) || looseSentence(items, quote) || null;
     }
 
     function relativeLuminance(hex) {
@@ -639,8 +646,10 @@
             if (value) st.root.style.setProperty(prop, value); else st.root.style.removeProperty(prop);
         }
         st.root.style.setProperty("--cx-accent", accent);
-        st.root.style.setProperty("--cx-on-accent",
-            contrastRatio(accent, "#000000") > contrastRatio(accent, "#ffffff") ? "#0b0d10" : "#ffffff");
+        const onAccent = contrastRatio(accent, "#000000") > contrastRatio(accent, "#ffffff") ? "#0b0d10" : "#ffffff";
+        st.root.style.setProperty("--cx-on-accent", onAccent);
+        // The tick inside selection badges, drawn (not a text glyph, whose size and centre depend on the font) in the same colour.
+        st.root.style.setProperty("--cx-check", 'url("data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M2.7 6.2 5 8.5 9.3 3.7" fill="none" stroke="' + onAccent + '" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>') + '")');
     }
 
     function effectiveVolume() {
@@ -1584,10 +1593,14 @@
 
         const keepPage = cfg.navigation === "paginated";
         const oldPage = pageIndex;
+        const place = resume || st.paused ? null : filterPlace();
         rebuildQueue(true);
+        const target = place && filterPlaceTarget(place);
+        if (target) heldAnchor = target;
         pageSignature="";
         if (keepPage) { pageAnchor=null; pageIndex=oldPage; refreshPages(); }
-        highlightCurrent(keepPage);
+        highlightCurrent(keepPage || !!target);
+        if (target && !keepPage) keepReadingPlace({ node: target, x: place.x, y: place.y, vertical: place.vertical });
         updatePlayButton();
 
         if (resume && st.queue.length) {
@@ -1595,6 +1608,21 @@
             playCurrent(keepPage);
             updatePlayButton();
         }
+    }
+
+    function filterPlace() {
+        const node = readingAnchor(), para = node?.closest(".cnr-paragraph"), r = node?.getClientRects()[0];
+        if (!para) return null;
+        return { para, index: [...para.querySelectorAll(".cnr-sentence")].indexOf(node), x: r?.left ?? 0, y: r?.top ?? 0, vertical: cfg.orientation === "vertical" };
+    }
+    function filterPlaceTarget(place) {
+        if (!place.para.isConnected) return null;
+        const own = place.para.style.display === "none" ? [] : [...place.para.querySelectorAll(".cnr-sentence")];
+        if (own.length) return own[Math.max(0, Math.min(own.length - 1, place.index))];
+        const all = [...st.content.querySelectorAll(".cnr-paragraph")], at = all.indexOf(place.para);
+        for (let i = at + 1; i < all.length; i++) { const s = all[i].style.display === "none" ? null : all[i].querySelector(".cnr-sentence"); if (s) return s; }
+        for (let i = at - 1; i >= 0; i--) { const s = all[i].style.display === "none" ? null : [...all[i].querySelectorAll(".cnr-sentence")].pop(); if (s) return s; }
+        return null;
     }
 
     // Keep standalone ellipses visible but outside the playback queue.
@@ -1870,6 +1898,7 @@
 
     function applySettings() {
         Object.assign(cfg, FIXED_SETTINGS);
+        const keep = readingPlace();
         if (!st.root) return;
 
         const values = {
@@ -1916,6 +1945,7 @@
             pinned: String(!!cfg.pinControls), progressLine: String(!!cfg.progressLine), floatingButtons: String(cfg.floatingButtons !== false), selectionToolbar: cfg.selectionToolbar === "labels" ? "labels" : "icons",
             panels: cfg.panelStyle === "solid" ? "solid" : "glass"
         });
+        try { comfortApply(); } catch { /* fine */ }
         st.root.style.setProperty("--cx-glass", clampNumber(Number(cfg.glassOpacity) || 62, 35, 90) + "%");
         st.root.style.setProperty("--cx-dim", clampNumber(Number(cfg.dim) / 100 || 0, 0, 0.7));
         st.root.style.setProperty("--cx-warm", clampNumber(Number(cfg.warmth) / 100 || 0, 0, 1) * 0.6);
@@ -1979,10 +2009,38 @@
         if (cfg.pinControls && st.root.dataset.chrome === "off") showChrome();
         ui.ribbonSignature = ""; ui.expandedFor = "";
         syncChrome(); syncWakeLock();
+        keepReadingPlace(keep);
     }
 
+
+    function readingPlace() {
+        if (!st.active || !st.content || cfg.navigation === "paginated") return null;
+        const node = readingAnchor(), r = node?.getClientRects()[0];
+        return r ? { node, x: r.left, y: r.top, vertical: cfg.orientation === "vertical" } : null;
+    }
+    function keepReadingPlace(keep) {
+        if (!keep || !keep.node.isConnected || cfg.navigation === "paginated" || (cfg.orientation === "vertical") !== keep.vertical) return;
+        if (!st.playing && !st.paused) heldAnchor = keep.node;
+        const r = keep.node.getClientRects()[0]; if (!r) return;
+        const dx = r.left - keep.x, dy = r.top - keep.y;
+        if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+        const c = st.content, before = [c.scrollLeft, c.scrollTop];
+        if (keep.vertical) c.scrollLeft += dx; else c.scrollTop += dy;
+        if (c.scrollLeft === before[0] && c.scrollTop === before[1]) window.scrollBy(keep.vertical ? dx : 0, keep.vertical ? 0 : dy);
+    }
+    let heldAnchor = null;
+    function anchorShown(node) {
+        if (!node?.isConnected || !st.content) return false;
+        const box = st.content.getBoundingClientRect();
+        for (const r of node.getClientRects()) if (r.width && r.right > Math.max(0, box.left) && r.left < Math.min(innerWidth, box.right) && r.bottom > Math.max(0, box.top) && r.top < Math.min(innerHeight, box.bottom)) return true;
+        return false;
+    }
     function readingAnchor() {
         if (st.playing || st.paused) return st.queue[st.index]?.element;
+        if (heldAnchor && anchorShown(heldAnchor)) return heldAnchor;
+        return viewAnchor();
+    }
+    function viewAnchor() {
         const x = innerWidth * (cfg.orientation === 'vertical' ? .65 : .5), y = innerHeight * .35;
         let best, distance = Infinity;
         for (const item of st.queue) {
@@ -2002,6 +2060,7 @@
         const content = st.content;
         content?.getAnimations?.().filter(a => a.id === 'cnr-layout-mode').forEach(a => a.cancel());
         const anchor = readingAnchor();
+        if (anchor && !st.playing && !st.paused) heldAnchor = anchor;
         cfg[key] = value;
         applySettings();
         const target = (st.playing || st.paused) ? st.queue[st.index]?.element : anchor;
@@ -2015,6 +2074,14 @@
     function switchOrientation(value) { switchReadingMode('orientation', value); }
     function switchNavigation(value) { switchReadingMode('navigation', value); }
 
+
+    // A move of the reader's own (wheel, touch, scroll keys, dragging the scroll bar) lets the held position go; the next
+    // layout change measures it afresh from what is on screen.
+    // While narration plays, the same moves (in scroll mode) leave the narration to play on with the view where you went.
+    const ownMove = () => { heldAnchor = null; if (cfg.navigation !== "paginated" && st.playing && !st.paused) ui.detached = true; };
+    for (const type of ["wheel", "touchmove"]) window.addEventListener(type, e => { if (st.active && st.content?.contains(e.target)) ownMove(); }, { capture: true, passive: true });
+    window.addEventListener("keydown", e => { if (st.active && !e.target?.closest?.("input,textarea,select,[contenteditable]") && /^(PageUp|PageDown|ArrowUp|ArrowDown|Home|End)$/.test(e.key)) ownMove(); }, true);
+    window.addEventListener("pointerdown", e => { if (st.active && e.target === st.content) ownMove(); }, true);
     function effectiveTextLayout() { return cfg.navigation === "paginated" ? "classic" : cfg.textLayout; }
     function updateTranscript() {
         if (!st.content || effectiveTextLayout() !== 'transcript') return;
@@ -2060,7 +2127,7 @@
     }
 
     function beginAlignment(blob, text) {
-        const bounds = alignedBoundaries.get(blob) || [];
+        const bounds = speechBoundsToDisplay(alignedBoundaries.get(blob) || [], text, speechLegacyBlobs.has(blob));
         alignment = { text, bounds, lastKey: null, element: null };
         alignment.ranges = [];
         for (const b of bounds) {
@@ -2106,7 +2173,7 @@
                 start += chars.slice(0,i).join("").length;
                 end = start + chars[i].length;
             }
-            const granular = mode !== "sentence" && a.ranges.length && target;
+            const granular = mode !== "sentence" && a.ranges.length && target && !comfortNoWords();
             const key = `${mode}:${start}:${end}`;
             if (a.element !== target || a.lastKey !== key || (granular && paintedElement !== target)) {
                 clearAlignmentPaint();
@@ -2117,7 +2184,7 @@
                     if (b) {
                         const mark = el("span", a.text.slice(start,end));
                         mark.className = "cnr-spoken-word";
-                        target.replaceChildren(document.createTextNode(a.text.slice(0,start)), mark, document.createTextNode(a.text.slice(end)));
+                        target.replaceChildren(comfortBefore(a.text.slice(0,start)), mark, document.createTextNode(a.text.slice(end)));
 
                     }
                 }
@@ -2125,7 +2192,7 @@
                 a.lastKey = key;
             }
             // Follow the estimated spoken character independently of highlight mode.
-            if (b && target && cfg.navigation === 'paginated' && cfg.autoPageTurn && st.playing) {
+            if (b && target && cfg.navigation === 'paginated' && cfg.autoPageTurn && st.playing && !ui.detached && !st.listenOnly) {
                 const chars = Array.from(a.text.slice(b.at, b.at + b.displayLength));
                 const i = Math.max(0, Math.min(chars.length - 1, Math.floor((t-b.start)/Math.max(b.end-b.start, .001)*chars.length)));
                 if (chars.length) followPageCharacter(target, b.at + chars.slice(0,i).join('').length, chars[i].length);
@@ -2138,6 +2205,7 @@
     function clearHighlight() {
         st.currentElement?.classList.remove("cnr-speaking");
         st.currentElement = null;
+        try { comfortMark(); } catch { /* fine */ }
     }
 
 
@@ -2185,7 +2253,7 @@
         if((realCurl&&!target&&!chapterTurn)||(curlHeld()&&!curlSilent))return;
         const chapters=[...st.content.querySelectorAll('.cnr-chapter')]; if(!chapters.length)return;
         const chapter=target?.closest('.cnr-chapter') || (chapters.includes(pageChapter)?pageChapter:chapters[0]);
-        const anchor=target || (chapter===pageChapter?pageAnchor:null);
+        const anchor=target || (heldAnchor?.isConnected && heldAnchor.closest('.cnr-chapter')===chapter ? heldAnchor : (chapter===pageChapter?pageAnchor:null));
         // Capture the outgoing spread before changing chapter visibility or scroll geometry.
         const crossing=!!lastShownChapter && lastShownChapter!==chapter;
         const animateCrossing=crossing && (!!chapterTurn || (!!target && st.playing));
@@ -2259,8 +2327,11 @@
             if(r){const pos=vertical?box.right-(r.left+r.right)/2-c.scrollLeft:(r.left+r.right)/2-box.left+c.scrollLeft;index=0;for(let i=1;i<pageOffsets.length;i++)if(pageOffsets[i]<=pos)index=i;}
         }
         if(chapterTurn) index=chapterTurn<0?pageOffsets.length-1:0;
-        showPage(index, !!chapterTurn || (!!target && st.playing), transition);
+        pageMeasuring=true; try { showPage(index, !!chapterTurn || (!!target && st.playing), transition); } finally { pageMeasuring=false; }
     }
+    let pageMeasuring=false, pageFollowing=false;
+    // A page shown because the narration moved there (not by you) does not count as browsing away.
+    function followSentence(target, behavior) { pageFollowing=true; try { scrollToSentence(target, behavior); } finally { pageFollowing=false; } }
     let pageMotion=null, lastShownChapter=null;
     function withStablePageGeometry(fn){
         const motion=pageMotion;
@@ -2339,7 +2410,21 @@
                 for(const r of group){if(!chapter.contains(r.startContainer))continue;for(const q of r.getClientRects()){if(q.right<=left||q.left>=right||q.bottom<=box.top||q.top>=box.bottom)continue;const x=q.left-box.left,y=q.top-box.top;if(cfg.annotationStyle==='highlight')ctx.fillRect(x,y,q.width,q.height);else{ctx.beginPath();if(cfg.orientation==='vertical'){ctx.moveTo(x+2,y+1);ctx.lineTo(x+2,y+q.height-1);}else{ctx.moveTo(x+1,y+q.height-2);ctx.lineTo(x+q.width-1,y+q.height-2);}ctx.stroke();}}}
             }ctx.setLineDash([]);
         }
+        curlDrawBookmarks(ctx, chapter, box, left, right);
         ctx.restore();return {canvas,box,w,h,scale};
+    }
+    function curlDrawBookmarks(ctx, chapter, box, left, right){
+        for(const n of chapter.querySelectorAll('.cnr-bookmarked')){
+            const before=getComputedStyle(n,'::before');if(before.content==='none'||before.display==='none')continue;
+            // Measure the ribbon where CSS puts it: a stand-in with the same inset and size, inside the same sentence.
+            const probe=document.createElement('span');
+            probe.style.cssText=`position:absolute;inset-inline-start:${before.insetInlineStart};inset-block-start:${before.insetBlockStart};width:${before.width};height:${before.height};pointer-events:none;visibility:hidden`;
+            n.prepend(probe);const q=probe.getBoundingClientRect();probe.remove();
+            if(!q.width||!q.height||q.right<=left||q.left>=right||q.bottom<=box.top||q.top>=box.bottom)continue;
+            const x=q.left-box.left,y=q.top-box.top;
+            ctx.save();ctx.globalAlpha=parseFloat(before.opacity)||1;ctx.fillStyle=before.backgroundColor;
+            ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+q.width,y);ctx.lineTo(x+q.width,y+q.height);ctx.lineTo(x+q.width/2,y+q.height*.72);ctx.lineTo(x,y+q.height);ctx.closePath();ctx.fill();ctx.restore();
+        }
     }
     // =====================================
     // Page curl for the double-page spread
@@ -2871,6 +2956,7 @@
         if(curlSilent)animate=false;
         pageIndex=Math.max(0,Math.min(index,pageOffsets.length-1));
         const changed=!!lastShownChapter && (lastShownChapter!==pageChapter || previous!==pageIndex);
+        if(changed && !pageMeasuring && !pageFollowing && st.playing && !st.paused) ui.detached=true;
         lastShownChapter=pageChapter;
         const c=st.content, vertical=cfg.orientation==='vertical';
         const wantsCurl=changed && animate && curlAvailable();
@@ -2886,6 +2972,7 @@
         for(const [key,value] of Object.entries({left:box.left,right:innerWidth-box.right,top:box.top,bottom:innerHeight-box.bottom})) st.root.style.setProperty('--page-panel-'+key,Math.max(0,value-12)+'px');
         const visibleLeft=box.left+(vertical?trailing:leading), visibleRight=box.right-(vertical?leading:trailing);
         pageAnchor=[...pageChapter.querySelectorAll('.cnr-sentence')].find(n=>[...n.getClientRects()].some(r=>r.right>visibleLeft+2&&r.left<visibleRight-2&&r.bottom>box.top&&r.top<box.bottom))||null;
+        if(!pageMeasuring && changed && !st.playing && !st.paused) heldAnchor=viewAnchor()||pageAnchor;
         let nav=st.root.querySelector('#cnr-page-nav');
         if(!nav){nav=el('div');nav.id='cnr-page-nav';const left=button(nav,'‹',()=>turnPage(cfg.orientation==='vertical'?1:-1));left.title='Turn left';const count=el('span');count.className='cnr-page-count';nav.append(count);const right=button(nav,'›',()=>turnPage(cfg.orientation==='vertical'?-1:1));right.title='Turn right';st.root.append(nav);}
         const count=nav.querySelector('.cnr-page-count');
@@ -2920,7 +3007,7 @@
         if (target.closest('.cnr-chapter') !== pageChapter) refreshPages(target);
         const c=st.content;
         if (!c || !pageChapter) return;
-        return withStablePageGeometry(()=>measurePageCharacter(target,offset,length));
+        pageFollowing=true; try { return withStablePageGeometry(()=>measurePageCharacter(target,offset,length)); } finally { pageFollowing=false; }
     }
     function measurePageCharacter(target,offset,length){
         const c=st.content;
@@ -2956,6 +3043,9 @@
 
     function scrollToSentence(target, behavior='smooth') {
         if (!target || !st.content) return;
+        if (!st.playing && !st.paused) heldAnchor = target;
+        if (st.listenOnly) return;
+        if (pageFollowing && comfortFollow(target)) return;
         if (cfg.navigation === "paginated") { pageForTarget(target); return; }
         if (cfg.orientation !== 'vertical') { target.scrollIntoView({block:'center',inline:'center',behavior}); return; }
         const r = (target.querySelector('.cnr-spoken-word') || target).getClientRects()[0];
@@ -2972,8 +3062,9 @@
 
         st.currentElement = item.element;
         item.element.classList.add("cnr-speaking");
+        try { comfortOnSentence(); } catch { /* fine */ }
 
-        if (!preservePage && (cfg.navigation !== "paginated" || cfg.autoPageTurn || !st.playing)) scrollToSentence(item.element);
+        if (!preservePage && !(ui.detached && st.playing && !st.paused) && (cfg.navigation !== "paginated" || cfg.autoPageTurn || !st.playing)) followSentence(item.element);
     }
 
 
@@ -3035,7 +3126,7 @@
         st.completed = false;
         st.advancing = false;
         setStatus((reason ? "Edge unavailable — " : "") +
-            "Browser TTS " + (st.index + 1) + " / " + st.queue.length);
+            "Browser TTS " + (st.index + 1) + " / " + st.queue.length, edgeIsOff() ? "progress" : "event");
 
         utterance.onend = () => {
             if (st.browserUtterance !== utterance ||
@@ -3087,7 +3178,7 @@
         releaseAudio();
     }
 
-    function cleanTTSText(text) {
+    function cleanTTSTextLegacy(text) {
         return String(text || "")
             // Standalone ellipses are excluded; preserve pauses inside sentences.
             .replace(/^\s*$/, "")
@@ -3110,7 +3201,7 @@
         const isMelo = cfg.ttsEngine === "melo";
         const data = JSON.stringify({ text: cleanTTSText(text), voice: cfg.voice, rate: 0 });
         const options = { method: "POST", headers: { "Content-Type": "application/json" }, data };
-        let request = http(isMelo ? MELO_URL : TTS_URL + "-aligned", { ...options, binary: isMelo });
+        let request = http(isMelo ? MELO_URL : TTS_URL + "-aligned", { ...options, binary: isMelo, timeout: isMelo ? 60000 : 20000 });
         let aborted = false;
         const promise = request.promise.then(response => {
             if (isMelo) return response;
@@ -3121,7 +3212,7 @@
             return { response: blob };
         }).catch(error => {
             if (isMelo || aborted) throw error;
-            request = http(TTS_URL, { ...options, binary: true });
+            request = http(TTS_URL, { ...options, binary: true, timeout: 20000 });
             return request.promise;
         });
         return { promise, abort: () => { aborted = true; request.abort(); } };
@@ -3133,6 +3224,7 @@
 
     function startPrefetch(index) {
         if (!st.active || !st.playing || cfg.ttsEngine === "browser") return;
+        while (index < st.queue.length && !speechSpeakable(st.queue[index].text)) index++;
         if (index >= st.queue.length) return;
 
         const item = st.queue[index];
@@ -3174,7 +3266,7 @@
 
                 if (
                     !(blob instanceof Blob) ||
-                    blob.size === 0
+                    blob.size < 64
                 ) return null;
 
                 entry.blob = blob;
@@ -3213,7 +3305,7 @@
 
         if (generation !== st.generation) return null;
 
-        const maxAttempts = 3;
+        const maxAttempts = edgeTries();
 
         for (let attempt = 1; attempt <= maxAttempts; attempt++) {
             if (generation !== st.generation || !st.active) {
@@ -3230,7 +3322,7 @@
 
                 const blob = response.response;
 
-                if (!(blob instanceof Blob) || blob.size === 0) {
+                if (!(blob instanceof Blob) || blob.size < 64) {
                     throw new Error("Invalid TTS response");
                 }
 
@@ -3251,11 +3343,11 @@
                 }
 
                 setStatus(
-                    `TTS temporarily unavailable. Retrying ${attempt}/${maxAttempts - 1}...`
+                    nt(`Edge voice did not answer. Trying again (${attempt + 1} of ${maxAttempts})…`, `Edge 語音沒有回應，再試一次（第 ${attempt + 1} 次，共 ${maxAttempts} 次）…`)
                 );
 
                 await new Promise(resolve =>
-                    setTimeout(resolve, attempt * 1500)
+                    setTimeout(resolve, Math.min(attempt * 1500, 5000))
                 );
 
             } finally {
@@ -3363,6 +3455,7 @@
                 st.lastAudio = null;
                 if (cfg.ttsEngine === "auto") {
                     try {
+                        edgeGiveUp(nt("playback stalled", "播放停頓"));
                         speakInBrowser(st.queue[st.index]?.text || "", generation,
                             "Edge playback stalled");
                     } catch (error) {
@@ -3410,6 +3503,9 @@
             }
         }
 
+        let skipped = 0;
+        while (st.queue[st.index] && !speechSpeakable(st.queue[st.index].text)) { narrTrace({ i: st.index, kind: "skipped", text: st.queue[st.index].text }); st.index++; skipped++; }
+        if (skipped && st.index >= st.queue.length) return playCurrent(preservePage);
         const item = st.queue[st.index];
         if (!item) return;
 
@@ -3470,6 +3566,7 @@
 
             if (cfg.ttsEngine === "auto" && st.playing && !st.paused) {
                 console.warn("[Novel Reader] Edge failed, using browser:", error);
+                if (!/^(NotAllowedError|AbortError)$/.test(error?.name || "")) edgeGiveUp(error?.message);
                 try {
                     speakInBrowser(item.text, generation, error.message);
                     return;
@@ -3519,6 +3616,7 @@
 
         st.playing = true;
         st.paused = false;
+        if (ui.detached) { ui.detached = false; returnToPlayback(); }
 
         updatePlayButton();
 
@@ -3593,6 +3691,7 @@
         if (st.sleep?.chapter) st.sleep.chapter = st.queue[index].element.closest(".cnr-chapter");
         st.playing = true;
         st.paused = false;
+        ui.detached = false;
 
         highlightCurrent();
         updatePlayButton();
@@ -3602,7 +3701,9 @@
 
     function previousSentence() {
         if(bsOn){bsSeekSentence(st.index-1);return;}
-        jumpTo(st.index - 1);
+        let back = st.index - 1;
+        while (back > 0 && st.queue[back] && !speechSpeakable(st.queue[back].text)) back--;
+        jumpTo(back);
     }
 
     function nextSentence() {
@@ -3630,6 +3731,7 @@
 
         if (cfg.ttsEngine === "auto") {
             try {
+                edgeGiveUp(nt("audio error", "音訊錯誤"));
                 speakInBrowser(st.queue[st.index]?.text || "", generation,
                     "Edge audio error");
             } catch (error) {
@@ -4220,22 +4322,28 @@
     add('Copy',async()=>{try{await navigator.clipboard.writeText(s.word);hideButton();}catch(e){const t=document.createElement('textarea');t.value=s.word;t.style.cssText='position:fixed;left:0;top:0;opacity:0;';root()?.append(t);t.select();let ok=false;try{ok=document.execCommand('copy');}catch{}finally{t.remove();}if(ok)hideButton();else alert('Unable to copy selected text.');}});
     bar.style.flexWrap="wrap";bar.style.maxWidth="calc(100vw - 16px)";bar.style.left=Math.max(8,Math.min(s.rect.left,innerWidth-bar.offsetWidth-8))+'px';
     {
+      // The bar keeps clear of everything selected, not only of the caret where the selection ends: a selection over
+      // several lines, or down a vertical column, would otherwise lie under it (audit round 16).
       const h=bar.offsetHeight,room=innerHeight-8;
-      let y=s.rect.top>=h+14?s.rect.top-h-6:s.rect.bottom+6;
+      const parts=Array.from(s.range.getClientRects()).filter(r=>r.width&&r.height&&r.bottom>0&&r.top<innerHeight&&r.right>0&&r.left<innerWidth);
+      const box=parts.length?{left:Math.max(0,Math.min(...parts.map(r=>r.left))),top:Math.max(0,Math.min(...parts.map(r=>r.top))),bottom:Math.min(innerHeight,Math.max(...parts.map(r=>r.bottom)))}:s.rect;
+      bar.style.left=Math.max(8,Math.min(box.left,innerWidth-bar.offsetWidth-8))+'px';
+      let y=box.top>=h+14?box.top-h-6:box.bottom+6<=room-h?box.bottom+6:(s.rect.top>=h+14?s.rect.top-h-6:s.rect.bottom+6);
       if(matchMedia('(pointer: coarse)').matches){
         // A touch browser draws its own menu (Copy, Select all, Share) just above the selection, or just
         // below it when there is no room above, and the two selection handles hang below the last line.
         // The bar goes where neither is: under the handles, past the menu if the menu has moved down.
-        const nativeAbove=s.rect.top>76,handles=40,menu=64;
-        y=s.rect.bottom+handles+(nativeAbove?0:menu);
-        if(y+h>room)y=nativeAbove?s.rect.top-menu-h-4:room-h;
+        const nativeAbove=box.top>76,handles=40,menu=64;
+        y=box.bottom+handles+(nativeAbove?0:menu);
+        if(y+h>room)y=nativeAbove?box.top-menu-h-4:room-h;
       }
       bar.style.top=Math.max(8,Math.min(room-h,y))+'px';
+      bar.dataset.selTop=box.top;
     }
     bar.addEventListener('pointerdown',e=>{e.preventDefault();e.stopPropagation();clearTimeout(selectionTimer);});
     bar.addEventListener('mousedown',e=>{e.preventDefault();e.stopPropagation();});
     // The buttons are icons; the name shows above (or below) the bar for the one the pointer or keyboard is on.
-    bar.classList.toggle('cnr-tip-below',parseFloat(bar.style.top)>s.rect.top);
+    bar.classList.toggle('cnr-tip-below',parseFloat(bar.style.top)>Number(bar.dataset.selTop??s.rect.top));
     for(const b of bar.querySelectorAll('button')){const name=b.textContent;b.setAttribute('aria-label',name);const show=()=>{bar.dataset.tip=name;bar.style.setProperty('--tip-x',b.offsetLeft+b.offsetWidth/2+'px');},hide=()=>{delete bar.dataset.tip;};b.addEventListener('pointerenter',e=>{if(e.pointerType==='mouse')show();});b.addEventListener('pointerleave',hide);b.addEventListener('focus',show);b.addEventListener('blur',hide);}
   }
   const inUI=e=>popup?.contains(e.target)||button?.contains(e.target)||viewer?.contains(e.target)||passageNotice?.contains(e.target);
@@ -5402,7 +5510,8 @@
             let added = 0;
             for (const r of rows) if (r.url && !navCatalog.has(r.url)) { navCatalog.set(r.url, r.title || r.url); added++; }
             // Chapters the Downloads list has found (by following "next") belong here too, saved or not.
-            for (const f of narr.found?.[appHash(book)]?.list || []) for (const u of f.urls || []) if (u && !navCatalog.has(u)) { navCatalog.set(u, f.title || u); added++; }
+            // A chapter found as several pages keeps its "(1/2)" marks, so the pages fold back into one chapter wherever the list is shown.
+            for (const f of narr.found?.[appHash(book)]?.list || []) (f.urls || []).forEach((u, i, all) => { if (u && !navCatalog.has(u)) { navCatalog.set(u, f.title ? (all.length > 1 ? `${f.title} (${i + 1}/${all.length})` : f.title) : u); added++; } });
             if (added && st.root === root && navBook === book && navTab === "toc") navRender();
         } catch { /* the saved list is a bonus */ }
     }
@@ -5700,6 +5809,19 @@
         if (arrived && shouldPlay && st.root === root) jumpTo(st.index);
     }
 
+    function noteBestHit(section, hits, length, a) {
+        const sentenceAt = offset => {
+            const walker = document.createTreeWalker(section, NodeFilter.SHOW_TEXT);
+            let pos = 0;
+            for (let n = walker.nextNode(); n; n = walker.nextNode()) { if (offset < pos + n.length) return n.parentElement?.closest(".cnr-sentence"); pos += n.length; }
+            return null;
+        };
+        const anchor = String(a.anchorQuote || "").trim();
+        const inAnchor = anchor ? hits.filter(h => (sentenceAt(h)?.textContent || "").trim() === anchor) : [];
+        const pool = inAnchor.length ? inAnchor : hits;
+        return pool.reduce((best, h) => Math.abs(h - (a.start || 0)) < Math.abs(best - (a.start || 0)) ? h : best, pool[0]);
+    }
+
     function annotationRanges() {
         if (!st.content) return;
         ui.noteElements = new Set();
@@ -5718,9 +5840,12 @@
                 } else for (const variant of quoteVariants(a.quote)) {
                     if (text.slice(a.start, a.start + variant.length) === variant) start = a.start;
                     else {
-                        const first = text.indexOf(variant);
-                        if (first < 0 || text.indexOf(variant, first + 1) >= 0) continue;
-                        start = first;
+                        // The text moved (a filter, a fixed typo, a new script): find the passage again. When it occurs
+                        // more than once, the copy inside the sentence it was made in wins, then the one nearest where it was.
+                        const hits = [];
+                        for (let i = text.indexOf(variant); i >= 0 && hits.length < 200; i = text.indexOf(variant, i + 1)) hits.push(i);
+                        if (!hits.length) continue;
+                        start = hits.length === 1 ? hits[0] : noteBestHit(section, hits, variant.length, a);
                     }
                     quote = variant;
                     break;
@@ -5819,6 +5944,540 @@
         playCurrent();
     }
 
+    // =====================================
+    // Speech text (3.30.40)
+    // =====================================
+    // What is sent to a voice is derived from the displayed sentence, which is never changed. speechOf(display) returns
+    //   { text, map, speakable }
+    // where map[i] = [start, end) is the part of the displayed sentence that spoken character i came from, so word
+    // timings for the spoken text land on the right displayed characters (1000000 spoken as 一百萬 highlights "1000000").
+    //
+    // The rules are few and contextual:
+    //   - invisible, bidirectional and variation characters go; full-width digits and letters become plain ones;
+    //   - decoration (stars, boxes, separators, emoji, stray arrows, asterisks, tildes) goes;
+    //   - brackets that voices stumble on ([ ] 【 】 < > …) go, a closing one before more words becomes a short pause;
+    //     the usual Chinese quotes 「」『』“”（）《》 stay;
+    //   - an ellipsis at the start or end of a sentence is silence the sentence gap already gives, so it goes (or ends
+    //     the sentence); inside a sentence it becomes a short pause (，) so hesitation stays without a long gap;
+    //   - runs of ！？。， collapse to one;
+    //   - numbers are read by context: identifiers, phone numbers, years, IP and version numbers digit by digit;
+    //     quantities as Chinese numbers (1000000 → 一百萬, exact for any length up to 20 digits); decimals, percentages,
+    //     fractions, ranges, ratios, times, dates, temperatures, currency, units and simple arithmetic in words.
+    // A sentence with nothing left to say (punctuation, decoration, emoji) is skipped by playback, never sent to a voice.
+
+    const SPEECH_DIGITS = "零一二三四五六七八九";
+    const speechTrad = () => !/^zh-CN/i.test(cfg.voice || "");
+    const sw = (trad, simp) => speechTrad() ? trad : simp;
+
+    // An integer string, read as a quantity. Exact: works on the digits, never on a float.
+    function speechCardinal(digits) {
+        digits = String(digits).replace(/^0+(?=\d)/, "");
+        if (!/^\d+$/.test(digits)) return digits;
+        if (digits === "0") return "零";
+        if (digits.length > 20) return speechDigits(digits);
+        const big = ["", sw("萬", "万"), sw("億", "亿"), "兆", "京"];
+        const small = ["", "十", "百", "千"];
+        const groups = [];
+        for (let end = digits.length; end > 0; end -= 4) groups.unshift(digits.slice(Math.max(0, end - 4), end));
+        let out = "", zero = false;
+        groups.forEach((g, i) => {
+            const level = groups.length - 1 - i;
+            if (/^0+$/.test(g)) { if (out) zero = true; return; }
+            const padded = g.padStart(4, "0");
+            let part = "", gap = false;
+            for (let k = 0; k < 4; k++) {
+                const d = +padded[k];
+                if (!d) { if (part) gap = true; continue; }
+                if (gap) part += "零";
+                gap = false;
+                part += SPEECH_DIGITS[d] + small[3 - k];
+            }
+            if (out && (zero || padded[0] === "0")) out += "零";
+            out += part + big[level];
+            zero = false;
+        });
+        if (/^一十/.test(out)) out = out.slice(1);                       // 十二, not 一十二
+        if (/^二[千萬万億亿]/.test(out)) out = sw("兩", "两") + out.slice(1); // 兩千, 兩萬
+        return out;
+    }
+    const speechDigits = s => String(s).replace(/\d/g, d => SPEECH_DIGITS[+d]);
+    // A number with an optional sign and decimal part, as a quantity.
+    function speechNumber(raw) {
+        const m = String(raw).replace(/,/g, "").match(/^([+\-−])?(\d*)(?:\.(\d+))?$/);
+        if (!m) return raw;
+        const [, sign, int, frac] = m;
+        let out = int ? speechCardinal(int) : "零";
+        if (frac !== undefined) out += sw("點", "点") + speechDigits(frac);
+        if (sign === "-" || sign === "−") out = sw("負", "负") + out;
+        return out;
+    }
+
+    // ---- A string with a map back to the display, and a replace that keeps the map ----
+    function speechStart(display) {
+        const map = [];
+        for (let i = 0; i < display.length; i++) map.push([i, i + 1]);
+        return { s: display, map };
+    }
+    function speechReplace(st0, re, fn) {
+        let s = "", map = [], last = 0;
+        st0.s.replace(re, (...args) => {
+            const match = args[0], at = args[args.length - 2], groups = args.slice(1, -2);
+            const out = typeof fn === "function" ? fn(match, ...groups, at, st0.s) : fn;
+            if (out === match) return match;
+            for (let i = last; i < at; i++) { s += st0.s[i]; map.push(st0.map[i]); }
+            const span = match.length ? [st0.map[at][0], st0.map[at + match.length - 1][1]] : [st0.map[at]?.[0] ?? 0, st0.map[at]?.[0] ?? 0];
+            for (const ch of String(out)) { s += ch; for (let k = 0; k < ch.length; k++) map.push(span); }
+            last = at + match.length;
+            return match;
+        });
+        for (let i = last; i < st0.s.length; i++) { s += st0.s[i]; map.push(st0.map[i]); }
+        return { s, map };
+    }
+
+    const SPEECH_NUM = String.raw`\d+(?:\.\d+)?`;
+    const SPEECH_OPEN = "「『“‘（(《〈";
+    const SPEECH_CLOSE = "」』”’）)》〉";
+    const SPEECH_UNITS = () => [
+        ["km/h", sw("公里每小時", "公里每小时")], ["km／h", sw("公里每小時", "公里每小时")], ["m/s", "米每秒"],
+        ["km²", "平方公里"], ["m²", "平方米"], ["cm²", sw("平方釐米", "平方厘米")], ["m³", "立方米"], ["cm³", sw("立方釐米", "立方厘米")],
+        ["km", "公里"], ["cm", sw("釐米", "厘米")], ["mm", "毫米"], ["kg", "公斤"], ["mg", "毫克"], ["ml", "毫升"], ["mL", "毫升"],
+        ["min", sw("分鐘", "分钟")], ["ms", "毫秒"], ["m", "米"], ["g", "克"], ["L", "升"], ["t", sw("噸", "吨")], ["h", sw("小時", "小时")], ["s", "秒"],
+    ];
+
+    function speechBuild(display) {
+        let t = speechStart(String(display || ""));
+        const R = (re, fn) => { t = speechReplace(t, re, fn); };
+
+        // 1. Characters: invisible ones go, full-width digits/letters/maths become plain, vertical forms become normal.
+        R(/[\u200B-\u200F\u2028\u2029\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF\u00AD\uFE00-\uFE0F\u200D]|\uDB40[\uDD00-\uDDEF]/g, "");
+        R(/[\u00A0\u2000-\u200A\u202F\u205F\u3000\t\r\n]+/g, " ");
+        R(/[０-９Ａ-Ｚａ-ｚ％＋－．／＝＜＞＄]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0));
+        const VERT = { "︒": "。", "︐": "，", "︑": "、", "︓": "：", "︔": "；", "︕": "！", "︖": "？", "︙": "…", "︵": "（", "︶": "）", "﹁": "「", "﹂": "」", "﹃": "『", "﹄": "』", "︽": "《", "︾": "》", "︱": "—", "︳": "", "︴": "" };
+        R(/[︐-︙︰-﹄]/g, c => VERT[c] ?? "");
+        const ROMAN = "ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩⅪⅫ", roman = "ⅰⅱⅲⅳⅴⅵⅶⅷⅸⅹⅺⅻ";
+        R(/[Ⅰ-Ⅻⅰ-ⅻ]/g, c => String((ROMAN.indexOf(c) + 1) || (roman.indexOf(c) + 1)));
+        R(/[⁰¹²³⁴-⁹]+/g, (m, at, s) => { const d = m.replace(/./g, c => "⁰¹²³⁴⁵⁶⁷⁸⁹".indexOf(c)); return /[A-Za-z]$/.test(s.slice(0, at)) && /^[23]$/.test(d) ? m : "^" + d; });
+        R(/\p{Extended_Pictographic}/gu, "");
+
+        // 2. Numbers that are names, not amounts: digit by digit (before any amount rule sees them).
+        const LABEL = "編號|编号|號碼|号码|電話|电话|手機|手机|房間|房间|房號|房号|帳號|账号|學號|学号|工號|工号|密碼|密码|代碼|代码|車牌|车牌|驗證碼|验证码|單號|单号|序號|序号|ID|Id|id|QQ|No";
+        R(new RegExp(`(${LABEL})([:：.]?\\s*)([A-Za-z]*\\d[\\dA-Za-z\\-]*)`, "g"), (m, label, sep, code) => label === "No" ? sw("第", "第") + speechCardinal(code.replace(/\D/g, "") || "0") : label + "，" + code.replace(/-/g, "").replace(/\d/g, d => SPEECH_DIGITS[+d]));
+        R(/(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])/g, m => m.split(".").map(speechDigits).join(sw("點", "点")));          // IP address
+        R(/(?<![\d.\w])[vV]?\d+(?:\.\d+){2,}(?![\d.])/g, m => m.replace(/^[vV]/, "").split(".").map(speechCardinal).join(sw("點", "点"))); // version
+        R(/(?<!\d)(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?!\d)/g, (m, y, mo, d) => (+mo >= 1 && +mo <= 12 && +d >= 1 && +d <= 31) ? speechDigits(y) + "年" + speechCardinal(mo) + "月" + speechCardinal(d) + "日" : m);
+        R(/(?<!\d)(1[3-9]\d{9}|\d{3,4}-\d{7,8}|\d{3}-\d{3,4}-\d{4})(?!\d)/g, m => speechDigits(m.replace(/-/g, "")));   // phone numbers
+        R(/(?<![\dA-Za-z.])\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![\d,])/g, m => m.replace(/,/g, ""));                       // 1,000,000
+        R(/(?<!\d)([01]?\d|2[0-4])[:：]([0-5]\d)(?:[:：]([0-5]\d))?(?!\d)/g, (m, h, mi, se) => speechCardinal(h) + sw("點", "点") + (+mi ? (mi[0] === "0" ? "零" : "") + speechCardinal(mi) + "分" : "") + (se && +se ? speechCardinal(se) + "秒" : "")); // 08:05
+        R(/(?<![\d.])0\d+(?![\d.])/g, m => speechDigits(m));                                                             // leading zeros: 007
+        R(/(?<!\d)(\d{3,4})(?=號房|号房|室|房)/g, m => speechDigits(m));                                                  // room 302
+        R(/(?<![\d.])([12]\d{3})(?=年)(?!年(?:前|後|后|間|间|來|来|之|多|左右|以|內|内|裡|里|的時|的时|光陰|光阴))/g, m => speechDigits(m)); // a year, not 2000 years
+        R(/(?<!(?:等級|等级)\s*[:：]?\s*)(?:Lv|LV|lv)\s*\.?\s*(?=\d)/g, sw("等級", "等级"));
+        R(/(?:Lv|LV|lv)\s*\.?\s*(?=\d)/g, "");                                                                    // 等級：Lv.100
+        R(/(\d+(?:\.\d+)?)\s*[wW](?![A-Za-z])/g, (m, n) => n + sw("萬", "万"));                                        // 10w
+        R(/(\d+(?:\.\d+)?)\s*[kK](?![A-Za-z])/g, (m, n) => n + "千");                                                  // 3k
+
+        // 3. Symbols that carry meaning beside numbers.
+        R(/(\d)\s*(?:→|->|=>|⇒|➔|➜|⟶)\s*(?=[+\-−]?\d)/g, (m, d) => d + sw("變為", "变为"));
+        R(/(\d(?:\.\d+)?)\s*[×xX*＊]\s*10\^(-?\d+)/g, (m, a, e) => a + "乘" + "十的" + speechNumber(e) + "次方");
+        R(/(?<![\w.])10\^(-?\d+)/g, (m, e) => "十的" + speechNumber(e) + "次方");
+        R(/(\d)[eE]([+-]?\d+)(?![\w])/g, (m, a, e) => a + "乘" + "十的" + speechNumber(e) + "次方");
+        R(/\^(\d+)/g, (m, e) => e === "2" ? "的平方" : e === "3" ? "的立方" : "的" + speechCardinal(e) + "次方");
+        const MATH = /=|＝/.test(t.s);
+        R(new RegExp(`(${SPEECH_NUM})\\s*([+\\-−×÷*＊=≈≠≤≥<>])\\s*(?=[+\\-−]?\\d)`, "g"), (m, a, op) => {
+            const word = { "+": "加", "×": "乘", "*": "乘", "＊": "乘", "÷": "除以", "=": sw("等於", "等于"), "≈": sw("約等於", "约等于"), "≠": sw("不等於", "不等于"), "≤": sw("小於等於", "小于等于"), "≥": sw("大於等於", "大于等于"), "<": sw("小於", "小于"), ">": sw("大於", "大于") }[op];
+            if (word) return a + word;
+            return a + (MATH ? sw("減", "减") : "到");                                                                     // 5-3=2, else a range 10-20
+        });
+        R(/(\d)\s*[~～〜至到]\s*(?=\d)/g, (m, d) => d + "到");
+        R(/(^|[^\d\w])[~～〜]\s*(?=\d)/g, (m, p) => /[約约]$/.test(p) ? p : p + sw("約", "约"));
+        R(/(^|[^\d\w.])±\s*(?=\d)/g, (m, p) => p + sw("正負", "正负"));
+        R(/(^|[^\d\w.)])\+\s*(?=\d)/g, (m, p) => p + "加");                                                               // 力量+100
+        R(/(^|[^\dA-Za-z)）.])[-−]\s*(?=\d)/g, (m, p) => p + sw("負", "负"));                                         // -5, 降到-5
+        R(/(^|[^\dA-Za-z])[×xX*＊]\s*(?=\d)/g, (m, p) => p + "乘");                                                        // 暴擊×2
+        R(/(\d)\s*[:：]\s*(?=\d)/g, (m, d) => d + "比");                                                                  // 3:2
+        R(/(\d+)\s*\/\s*(\d+)(?![\d.])/g, (m, a, b) => (+b >= 2 && +b <= 12 && +a < +b) ? speechCardinal(b) + "分之" + speechCardinal(a) : a + sw("斜線", "斜杠") + b);
+        R(new RegExp(`(${SPEECH_NUM})\\s*[%％]`, "g"), (m, n) => sw("百分之", "百分之") + n);
+        R(new RegExp(`(${SPEECH_NUM})\\s*‰`, "g"), (m, n) => "千分之" + n);
+        R(new RegExp(`[¥￥]\\s*(${SPEECH_NUM})`, "g"), (m, n) => n + "元");
+        R(new RegExp(`\\$\\s*(${SPEECH_NUM})`, "g"), (m, n) => n + "美元");
+        R(new RegExp(`€\\s*(${SPEECH_NUM})`, "g"), (m, n) => n + sw("歐元", "欧元"));
+        R(new RegExp(`£\\s*(${SPEECH_NUM})`, "g"), (m, n) => n + sw("英鎊", "英镑"));
+        R(/(\d)\s*(?:°C|°c|℃)/g, (m, d) => d + sw("攝氏度", "摄氏度"));
+        R(/(\d)\s*(?:°F|℉)/g, (m, d) => d + sw("華氏度", "华氏度"));
+        R(/(\d)\s*°/g, (m, d) => d + "度");
+        for (const [unit, word] of SPEECH_UNITS()) R(new RegExp(`(\\d)\\s*${unit.replace(/[/^$.*+?()[\]{}|]/g, "\\$&")}(?![A-Za-z²³])`, "g"), (m, d) => d + word);
+
+        R(/(\S|^)\s*&\s*(?=\S)/g, (m, p) => p + sw("和", "和"));                                                      // A & B, never raw SSML
+        // 4. Amounts: what digits are left are quantities (digits next to Latin letters stay for the voice: A12, MP3).
+        // A lone 2 before a measure word is 兩 (2個 → 兩個), as a voice reads it; as an ordinal it stays 二 (第2, 2月, 2號, 2樓).
+        R(/(?<![\dA-Za-z.第])2(?![\d.A-Za-z])(?=\s*[\p{Script=Han}])(?!\s*(?:[月日號号樓楼層层級级屆届代期週周點点分秒度]|年[級级]))/gu, sw("兩", "两"));
+        R(/(?<![\dA-Za-z.])\d{1,3}(?:,\d{3})+(?:\.\d+)?(?![\d,])/g, m => speechNumber(m));
+        R(/(?<![\dA-Za-z.])\d+(?:\.\d+)?(?![\dA-Za-z])/g, (m, at, s) => /\.\d/.test(m) ? speechNumber(m) : speechCardinal(m));
+
+        // 5. Decoration, stray arrows and brackets.
+        R(/[★☆◆◇■□●○◎◈◉▲△▼▽►◄♦♢♠♣♥♡❤✦✧✩✪✫✬✭✮✯✰❀❁✿※⊕⊗⊙♪♫♬▪▫░▒▓█▌▐•‧∙〓¤§¶†‡✓✔✗✘☐☑☒]|[─-╿]|[←↑↓↖↗↘↙↔↕⇐⇑⇓⇔⇦⇧⇩➔➜➝➞➡⬅⬆⬇→⇒⟶]/g, "");
+        R(/[*＊_＿#＃=＝+＋~～〜|｜\\^`]+/g, "");
+        R(/-{3,}|—{3,}/g, "");
+        R(/[\[【〔〖［{｛<＜〈《]/g, (m) => m === "《" || m === "〈" ? m : "");
+        R(/[\]】〕〗］}｝>＞]/g, (m, at, s) => /^[\s]*[\p{L}\p{N}]/u.test(s.slice(at + 1)) && /[\p{L}\p{N}]/u.test(s.slice(0, at)) ? "，" : "");
+        R(/(?<![A-Za-z])['"＂＇](?![A-Za-z])|(?<=[^A-Za-z])'|'(?=[^A-Za-z])/g, "");
+
+        // 6. Ellipses by position: dropped at the start, ending the sentence at the end, a short pause inside.
+        R(/(?:[…⋯]+|\.{3,}|。{3,}|．{3,}|[·・]{3,}|、{3,}|，{3,})/g, "\u0001");
+        R(/\u0001+/g, "\u0001");
+        R(/\u0001/g, (m, at, s) => {
+            const before = s.slice(0, at), after = s.slice(at + 1);
+            const speechBefore = /[\p{L}\p{N}]/u.test(before), speechAfter = /[\p{L}\p{N}]/u.test(after);
+            if (!speechBefore || !speechAfter) {
+                if (!speechBefore) return "";
+                return /^[\s」』”’）)》〉]*[。！？!?，,；;：:]/.test(after) ? "" : "。";
+            }
+            // Inside: a short pause, unless the next thing is already punctuation or a closing quote.
+            if (/^[\s]*[。！？!?，,；;：:、]/.test(after)) return "";
+            const close = after.match(/^[\s]*[」』”’）)》〉]+/);
+            if (close && !/^[\s」』”’）)》〉]*[。！？!?，,；;：:]/.test(after)) return "。";
+            if (close) return "";
+            return "，";
+        });
+
+        // 7. Punctuation runs and edges.
+        R(/[！!？?]{2,}/g, m => /[？?]/.test(m) ? "？" : "！");
+        R(/[。.]{2,}/g, "。");
+        R(/[，,]{2,}/g, "，");
+        R(/[、]{2,}/g, "、");
+        R(/[；;]{2,}/g, "；");
+        R(/—{2}/g, (m, at, s) => /[\p{L}\p{N}]/u.test(s.slice(0, at)) && /[\p{L}\p{N}]/u.test(s.slice(at + 2)) ? m : "");
+        R(/—|–/g, (m, at, s) => /[\p{L}\p{N}]/u.test(s.slice(0, at)) && /[\p{L}\p{N}]/u.test(s.slice(at + 1)) ? m : "");
+        R(new RegExp(`^([\\s${SPEECH_OPEN}]*)[，,、；;：:。.！!？?]+`, "u"), (m, open) => open);
+        R(/\s{2,}/g, " ");
+        R(/^\s+|\s+$/g, "");
+        return { text: t.s, map: t.map };
+    }
+
+    const speechCache = new Map();
+    function speechOf(display) {
+        const key = (speechTrad() ? "t" : "s") + String(display || "");
+        let hit = speechCache.get(key);
+        if (hit) { speechCache.delete(key); speechCache.set(key, hit); return hit; }
+        const built = speechBuild(display);
+        hit = { text: built.text, map: built.map, speakable: /[\p{L}\p{N}]/u.test(built.text) };
+        speechCache.set(key, hit);
+        if (speechCache.size > 400) speechCache.delete(speechCache.keys().next().value);
+        return hit;
+    }
+    // Is there anything to say in this displayed sentence? Playback skips it if not (no request, no voice change, no gap).
+    function speechSpeakable(display) { return speechOf(display).speakable; }
+    // The text a voice is given. (cleanTTSTextLegacy is the version before 3.30.40; saved clips made with it still play.)
+    function cleanTTSText(text) { return speechOf(text).text; }
+    // The same pipeline in the shape of the old cleaner, for the offsets of clips saved before 3.30.40.
+    function speechLegacyMap(display) {
+        let t = speechStart(String(display || ""));
+        t = speechReplace(t, /^\s*$/, "");
+        t = speechReplace(t, /[！!]{2,}/g, "！");
+        t = speechReplace(t, /[？?]{2,}/g, "？");
+        t = speechReplace(t, /[★☆◆◇■□●○※]/g, "");
+        t = speechReplace(t, /\s+/g, " ");
+        t = speechReplace(t, /^\s+|\s+$/g, "");
+        return t;
+    }
+    // Word timings from a voice are offsets in the text it was given; these are offsets in the displayed sentence.
+    function speechBoundsToDisplay(bounds, display, legacy) {
+        const sp = legacy ? speechLegacyMap(display) : speechOf(display);
+        const map = sp.map, len = sp.text !== undefined ? sp.text.length : sp.s.length;
+        const out = [];
+        for (const b of bounds || []) {
+            if (!Number.isInteger(b.displayStart) || !Number.isInteger(b.displayEnd) || b.displayStart < 0 || b.displayEnd > len || b.displayStart >= b.displayEnd) continue;
+            const a = map[b.displayStart], z = map[b.displayEnd - 1];
+            if (!a || !z) continue;
+            const start = Math.min(a[0], z[0]), end = Math.max(a[1], z[1]);
+            if (end <= start) continue;
+            const prev = out[out.length - 1];
+            if (prev && prev.displayStart === start && prev.displayEnd === end) { prev.end = Math.max(prev.end, b.end); continue; } // 一百萬: three spoken words, one displayed number
+            out.push({ ...b, displayStart: start, displayEnd: end });
+        }
+        return out;
+    }
+
+    // Clips saved before 3.30.40 carry offsets in the old cleaner's text.
+    const speechLegacyBlobs = new WeakSet();
+
+    // ---- Narration trace: optional, bounded, short ----
+    // Off unless developer mode is on in Activity or localStorage "cnr-narr-trace" is "1". Keeps the last 300 events,
+    // with at most 24 characters of any sentence, so a report can be read without the novel in it.
+    const narrTraceLog = [];
+    function narrTraceOn() { try { return (typeof act !== "undefined" && act.dev) || localStorage.getItem("cnr-narr-trace") === "1"; } catch { return false; } }
+    function narrTrace(event) {
+        if (!narrTraceOn()) return;
+        const short = s => s === undefined ? undefined : String(s).slice(0, 24);
+        narrTraceLog.push({ t: Date.now(), engine: cfg.ttsEngine, voice: cfg.voice, ...event, text: short(event.text), spoken: short(event.spoken) });
+        if (narrTraceLog.length > 300) narrTraceLog.splice(0, narrTraceLog.length - 300);
+    }
+    try { Object.defineProperty(window, "__cnrNarrTrace", { value: () => narrTraceLog.slice(), configurable: true }); } catch { /* fine */ }
+
+    // =====================================
+    // Comfort reading (3.30.43)
+    // =====================================
+    // Choices for long sessions, added beside the existing look (Box highlight, centred following, Cinematic layout):
+    //   - highlight looks: Soft, Underline (both fill up to the spoken word, then stop) and Marker (a still bar in the
+    //     margin that moves only between sentences, and does no per-word work at all); a strength for all three;
+    //   - how much other paragraphs fade (the existing focus setting, now with a strength);
+    //   - Comfort scroll: the text stays still while the voice moves through a comfortable band of the screen, and scrolls
+    //     once, smoothly, only when the voice leaves it;
+    //   - Calm motion: decorative animations stop (the reader's reduced-motion handling, also used when the system asks);
+    //   - the Comfort reading preset, which sets these and a few existing settings, remembers what it changed, and on
+    //     turning off puts back everything you have not changed since;
+    //   - Listen without text: a still screen with the chapter, progress and controls; the text is not drawn at all;
+    //   - Eye-rest reminders: a quiet note after a stretch of reading.
+
+    const COMFORT_PRESET = () => ({
+        textLayout: "classic", highlightLook: "underline", highlightStrength: 60, focusMode: false, followStyle: "comfort",
+        calmMotion: true, cinematicZoom: false, textGlow: 0, pageAnimation: "crossfade", pageAnimationDuration: 250,
+        panelMotion: "minimal", ambientOn: false, picArrive: "fade", picFoundMotion: "none", picChapterMotion: "fade",
+        line: Math.max(Number(cfg.line) || 2, 2.1),
+    });
+    const COMFORT_NAMES = () => ({
+        textLayout: nt("classic layout", "經典版型"), highlightLook: nt("underline highlight", "底線標記"), highlightStrength: nt("softer highlight", "較淡的標記"),
+        focusMode: nt("no paragraph fading", "不淡化段落"), followStyle: nt("comfort scroll", "舒適捲動"), calmMotion: nt("calm motion", "平靜動態"),
+        cinematicZoom: nt("no background zoom", "背景不縮放"), textGlow: nt("no text glow", "無文字光暈"), pageAnimation: nt("gentle page turns", "柔和翻頁"),
+        pageAnimationDuration: null, panelMotion: nt("minimal panel motion", "簡約面板動態"), ambientOn: nt("no comic ambient light", "關閉漫畫環境光"),
+        picArrive: nt("pictures fade in", "圖片淡入"), picFoundMotion: null, picChapterMotion: null, line: nt("roomier lines", "較寬行距"),
+    });
+    const comfortOn = () => !!cfg.comfortSaved;
+
+    function comfortSet(on) {
+        on = !!on;
+        if (on === comfortOn()) { cfg.comfortReading = on; return; }
+        if (on) {
+            const saved = {}, applied = {};
+            for (const [k, v] of Object.entries(COMFORT_PRESET())) { if (cfg[k] === v) continue; saved[k] = cfg[k]; applied[k] = v; cfg[k] = v; }
+            cfg.comfortSaved = { saved, applied };
+        } else {
+            const { saved = {}, applied = {} } = cfg.comfortSaved || {};
+            // What you changed yourself while Comfort reading was on stays as you set it.
+            for (const [k, v] of Object.entries(applied)) if (cfg[k] === v) cfg[k] = saved[k];
+            cfg.comfortSaved = null;
+        }
+        cfg.comfortReading = on;
+        applySettings();
+        try { compApplyMotion?.(); } catch { /* the comic panel is not open */ }
+        try { syncSettingsControls(); syncChrome(); } catch { /* fine */ }
+        setStatus(on ? nt("Comfort reading on", "舒適閱讀已開啟") : nt("Comfort reading off: your settings are back", "舒適閱讀已關閉，設定已還原"));
+    }
+    function comfortSummary() {
+        const applied = cfg.comfortSaved?.applied || {}, names = COMFORT_NAMES();
+        const list = Object.keys(applied).map(k => names[k]).filter(Boolean);
+        return list.length ? nt("Now: " + list.join(", ") + ". Turning it off puts back what you have not changed since.", "目前：" + list.join("、") + "。關閉後會還原你之後沒改過的設定。") : nt("Your settings already match it.", "你的設定已經符合。");
+    }
+
+    // Applied with the other settings (applySettings calls this).
+    function comfortApply() {
+        const r = st.root;
+        if (!r) return;
+        const look = ["box", "soft", "underline", "marker"].includes(cfg.highlightLook) ? cfg.highlightLook : "box";
+        r.dataset.look = look;
+        r.dataset.calm = cfg.calmMotion ? "1" : "";
+        const s = clampNumber(Number(cfg.highlightStrength) || 100, 20, 100) / 100;
+        r.style.setProperty("--hl-tint", Math.round(16 * s) + "%");
+        r.style.setProperty("--hl-tint2", Math.round(30 * s) + "%");
+        r.style.setProperty("--hl-line", Math.round(85 * s) + "%");
+        r.style.setProperty("--hl-line2", Math.round(45 * s) + "%");
+        r.style.setProperty("--focus-fade", clampNumber(Number(cfg.focusFade ?? 70), 10, 85) / 100);
+        comfortMark();
+    }
+    // Before the spoken word: plain text for Box, a span the progressive looks colour (Soft, Underline).
+    function comfortBefore(text) {
+        if (!text || !["soft", "underline"].includes(cfg.highlightLook)) return document.createTextNode(text);
+        const span = document.createElement("span");
+        span.className = "cnr-spoken-done";
+        span.textContent = text;
+        return span;
+    }
+    // Marker and Listen without text need no per-word painting.
+    const comfortNoWords = () => cfg.highlightLook === "marker" || !!st.listenOnly;
+
+    // ---- Marker: one still bar beside the lines of the current sentence ----
+    let comfortBar = null;
+    function comfortMark() {
+        const target = st.currentElement;
+        const on = cfg.highlightLook === "marker" && target?.isConnected && st.root?.dataset.textLayout === "classic" && !st.listenOnly;
+        if (!on) { comfortBar?.remove(); comfortBar = null; return; }
+        const host = target.closest(".cnr-chapter") || st.content;
+        if (!host) return;
+        if (!comfortBar) { comfortBar = document.createElement("i"); comfortBar.className = "cnr-markbar"; comfortBar.setAttribute("aria-hidden", "true"); }
+        if (comfortBar.parentElement !== host) host.append(comfortBar);
+        const rects = [...target.getClientRects()].filter(r => r.width && r.height);
+        const op = comfortBar.offsetParent;
+        if (!rects.length || !op) return;
+        const o = op.getBoundingClientRect(), para = (target.closest("p") || target).getBoundingClientRect();
+        const x = v => v - o.left + op.scrollLeft - op.clientLeft, y = v => v - o.top + op.scrollTop - op.clientTop;
+        const css = comfortBar.style;
+        if (cfg.orientation !== "vertical") {
+            const top = Math.min(...rects.map(r => r.top)), bottom = Math.max(...rects.map(r => r.bottom));
+            Object.assign(css, { left: x(para.left) - 16 + "px", top: y(top) + 2 + "px", width: "3px", height: Math.max(8, bottom - top - 4) + "px" });
+        } else {
+            const left = Math.min(...rects.map(r => r.left)), right = Math.max(...rects.map(r => r.right));
+            Object.assign(css, { left: x(left) + 2 + "px", top: y(para.top) - 16 + "px", height: "3px", width: Math.max(8, right - left - 4) + "px" });
+        }
+    }
+    addEventListener("resize", () => requestAnimationFrame(comfortMark));
+
+    // Called whenever the sentence being read changes (highlightCurrent).
+    function comfortOnSentence() {
+        comfortMark();
+        listenSync();
+    }
+
+    // ---- Comfort scroll ----
+    const osReducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+    function comfortScroller(node) {
+        for (let n = node.parentElement; n && n !== document.body; n = n.parentElement) {
+            const s = getComputedStyle(n);
+            if (/(auto|scroll)/.test(s.overflowY + s.overflowX) && (n.scrollHeight > n.clientHeight + 1 || n.scrollWidth > n.clientWidth + 1)) return n;
+        }
+        return document.scrollingElement || document.documentElement;
+    }
+    // Narration following only (not a jump you asked for). Returns true when it handled the move.
+    // While its own smooth scroll is still under way, positions are judged where they will be when it ends, so a quick
+    // run of short sentences never starts a second move.
+    let comfortGoing = null;
+    function comfortFollow(target) {
+        if (cfg.followStyle !== "comfort" || cfg.navigation === "paginated" || st.root?.dataset.textLayout !== "classic") return false;
+        const rects = [...target.getClientRects()].filter(r => r.width || r.height);
+        if (!rects.length) return false;
+        const sc = comfortScroller(target), page = sc === document.scrollingElement || sc === document.documentElement;
+        const box = page ? { top: 0, left: 0, width: innerWidth, height: innerHeight } : sc.getBoundingClientRect();
+        const now = { x: sc.scrollLeft, y: sc.scrollTop };
+        const going = comfortGoing && comfortGoing.sc === sc && performance.now() < comfortGoing.until ? comfortGoing : null;
+        const ahead = going ? { x: going.x - now.x, y: going.y - now.y } : { x: 0, y: 0 };
+        const reduce = osReducedMotion();
+        const go = (dx, dy) => {
+            const x = now.x + ahead.x + dx, y = now.y + ahead.y + dy;
+            comfortGoing = { sc, x, y, until: performance.now() + (reduce ? 0 : 700) };
+            (page ? window : sc).scrollTo({ left: x, top: y, behavior: reduce ? "instant" : "smooth" });
+        };
+        if (cfg.orientation !== "vertical") {
+            const top = Math.min(...rects.map(r => r.top)) - box.top - ahead.y, bottom = Math.max(...rects.map(r => r.bottom)) - box.top - ahead.y, H = box.height;
+            // The comfortable band: 16% to 70% of the height (clear of the reading bar). Inside it nothing moves.
+            if (top >= H * 0.16 && bottom <= H * 0.70) return true;
+            // Leaving it: one smooth move that puts the sentence near the top of the band, so a long stretch follows
+            // without any movement.
+            go(0, top - H * 0.2);
+            return true;
+        }
+        // Vertical text reads right to left: the band runs from 85% of the width (the right) to 22%.
+        const left = Math.min(...rects.map(r => r.left)) - box.left - ahead.x, right = Math.max(...rects.map(r => r.right)) - box.left - ahead.x, W = box.width;
+        if (right <= W * 0.85 && left >= W * 0.22) return true;
+        go(right - W * 0.8, 0);
+        return true;
+    }
+
+    // ---- Listen without text ----
+    let listenBox = null;
+    function listenOnlySet(on) {
+        on = !!on;
+        if (on === !!st.listenOnly || !st.root) return;
+        st.listenOnly = on;
+        st.root.dataset.listen = on ? "1" : "";
+        if (on) {
+            if (!listenBox) listenBuild();
+            st.root.append(listenBox);
+            listenSync();
+            listenBox.querySelector("#cnr-listen-play")?.focus({ preventScroll: true });
+        } else {
+            listenBox?.remove();
+            listenShown = {};
+            // Back to the text where the voice is.
+            requestAnimationFrame(() => { if (st.currentElement) scrollToSentence(st.currentElement, "instant"); comfortMark(); });
+        }
+        comfortMark();
+        try { syncChrome(); } catch { /* fine */ }
+    }
+    function listenBuild() {
+        const b = document.createElement("div");
+        b.id = "cnr-listen";
+        b.className = "cx-ui";
+        b.setAttribute("role", "region");
+        b.setAttribute("aria-label", nt("Listening without text", "只聽不看"));
+        const svg = d => `<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+        b.innerHTML = `
+            <div class="cl-book"></div>
+            <div class="cl-chapter"></div>
+            <div class="cl-where"><span class="cl-pos"></span><span class="cl-eta"></span></div>
+            <div class="cl-line"><i></i></div>
+            <div class="cl-ctl">
+                <button type="button" class="cl-btn" id="cnr-listen-prev">${svg('<path d="M6.5 6v12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M18.5 6.4v11.2L9.6 12z" fill="currentColor"/>')}</button>
+                <button type="button" class="cl-play" id="cnr-listen-play"></button>
+                <button type="button" class="cl-btn" id="cnr-listen-next">${svg('<path d="M17.5 6v12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M5.5 6.4v11.2L14.4 12z" fill="currentColor"/>')}</button>
+            </div>
+            <button type="button" class="cx-btn cl-show"></button>`;
+        b.querySelector("#cnr-listen-prev").setAttribute("aria-label", nt("Previous sentence", "上一句"));
+        b.querySelector("#cnr-listen-next").setAttribute("aria-label", nt("Next sentence", "下一句"));
+        b.querySelector(".cl-show").textContent = nt("Show the text", "顯示文字");
+        b.querySelector("#cnr-listen-prev").addEventListener("click", () => previousSentence());
+        b.querySelector("#cnr-listen-next").addEventListener("click", () => nextSentence());
+        b.querySelector("#cnr-listen-play").addEventListener("click", () => { play(); setTimeout(listenSync, 50); });
+        b.querySelector(".cl-show").addEventListener("click", () => listenOnlySet(false));
+        listenBox = b;
+    }
+    // Writes only what changed: syncChrome runs often, and an unchanged screen should cost nothing.
+    let listenShown = {};
+    function listenSync() {
+        if (!st.listenOnly || !listenBox) return;
+        const item = st.queue[st.index], chapter = item?.element?.closest?.(".cnr-chapter");
+        const inChapter = chapter ? st.queue.filter(q => q.element?.closest?.(".cnr-chapter") === chapter) : st.queue;
+        const n = Math.max(0, inChapter.indexOf(item)) + 1, total = inChapter.length || 1;
+        let eta = ""; try { eta = chapterETA() || ""; } catch { /* fine */ }
+        const playing = st.playing && !st.paused;
+        const next = {
+            book: (typeof bookTitle === "function" ? bookTitle() : "") || "",
+            chapter: chapter?.querySelector("h1, h2")?.textContent?.trim() || document.title,
+            pos: nt(`Sentence ${n} of ${total}`, `第 ${n} 句，共 ${total} 句`), eta, width: Math.round(n / total * 100) + "%", playing,
+        };
+        const q = sel => listenBox.querySelector(sel), was = listenShown;
+        if (next.book !== was.book) q(".cl-book").textContent = next.book;
+        if (next.chapter !== was.chapter) q(".cl-chapter").textContent = next.chapter;
+        if (next.pos !== was.pos) q(".cl-pos").textContent = next.pos;
+        if (next.eta !== was.eta) q(".cl-eta").textContent = next.eta;
+        if (next.width !== was.width) q(".cl-line i").style.width = next.width;
+        if (next.playing !== was.playing) {
+            const pb = q("#cnr-listen-play");
+            pb.setAttribute("aria-label", playing ? nt("Pause", "暫停") : nt("Play", "播放"));
+            pb.innerHTML = playing ? '<svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="5.5" width="4" height="13" rx="1.2" fill="currentColor"/><rect x="13.5" y="5.5" width="4" height="13" rx="1.2" fill="currentColor"/></svg>'
+                : '<svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.5 5.6v12.8L19 12z" fill="currentColor"/></svg>';
+        }
+        listenShown = next;
+    }
+
+    // ---- Eye-rest reminders ----
+    // Counts only time spent reading: the reader visible and either the voice playing or you active in the last 2 minutes.
+    // Five minutes away from the page counts as a rest. The note is a status message; nothing stops or dims.
+    const eyeRest = { acc: 0, hiddenAt: 0, active: Date.now() };
+    document.addEventListener("visibilitychange", () => {
+        if (document.hidden) eyeRest.hiddenAt = Date.now();
+        else if (eyeRest.hiddenAt && Date.now() - eyeRest.hiddenAt > 5 * 60e3) eyeRest.acc = 0;
+    });
+    for (const type of ["pointerdown", "keydown", "wheel", "touchstart"]) addEventListener(type, () => { eyeRest.active = Date.now(); }, { passive: true, capture: true });
+    function eyeRestTick(ms = 30e3) {
+        const mins = Number(cfg.eyeRest) || 0;
+        if (!mins || document.hidden || !st.root?.isConnected || st.listenOnly) return false;
+        if (!((st.playing && !st.paused) || Date.now() - eyeRest.active < 120e3)) return false;
+        eyeRest.acc += ms;
+        if (eyeRest.acc < mins * 60e3) return false;
+        eyeRest.acc = 0;
+        offerAction(nt(`${mins} minutes of reading: rest your eyes on something far away for 20 seconds.`, `已閱讀 ${mins} 分鐘：看看遠方 20 秒，讓眼睛休息。`),
+            nt("Remind me in 10 minutes", "10 分鐘後提醒"), () => { eyeRest.acc = Math.max(0, mins * 60e3 - 10 * 60e3); });
+        return true;
+    }
+    setInterval(() => eyeRestTick(), 30e3);
+
+    // Did this event start inside the reader's own interface (a panel, graph, menu, dialog or control) rather than on the page?
+    // Read from the event's dispatch path, which keeps the element's ancestors even after a redraw has detached it.
+    const READER_UI = ".cx-ui,#cnr-dictionary-popup,.cnr-selection-actions,#cnr-page-nav,.cx-popover,button,a,input,select,textarea,label,[contenteditable]:not([contenteditable=\"false\"])";
+    function readerUIPath(event, sel = READER_UI) {
+        const path = typeof event.composedPath === "function" ? event.composedPath() : [];
+        for (const n of path) { if (n === st.content || n === st.root) break; if (n instanceof Element && n.matches(sel)) return true; }
+        return path.length === 0 && event.target instanceof Element && !!event.target.closest(sel);
+    }
     // =====================================
     // v3 chrome: the reading bar, its menus and the sentence scrubber
     // =====================================
@@ -5985,7 +6644,8 @@
     }
 
     function returnToPlayback() {
-        scrollToSentence(st.queue[st.index]?.element, reducedMotion() ? "instant" : "smooth");
+        ui.detached = false;
+        followSentence(st.queue[st.index]?.element, reducedMotion() ? "instant" : "smooth");
     }
 
     // ---------- Chapters ----------
@@ -6276,7 +6936,8 @@
             sourceSwitch(body);
             const tts = () => !bsOn;
             bsStatusCard(body, true);
-            selectControl(body, nt("Engine", "引擎"), "ttsEngine", ENGINES.map(e => [e[0], nt(e[1], e[2])]), { when: tts, apply: false, then: () => { restartVoice(); syncSettingsControls(); } });
+            selectControl(body, nt("Engine", "引擎"), "ttsEngine", ENGINES.map(e => [e[0], nt(e[1], e[2])]), { when: tts, apply: false, then: () => { st.edgeOff = false; restartVoice(); syncSettingsControls(); } });
+            actionBar(body, [[nt("Try Edge again", "重試 Edge"), edgeRetry]], { when: () => tts() && edgeIsOff() });
             selectControl(body, nt("Voice", "語音"), "voice", edgeVoiceChoices, { when: () => tts() && usesEdgeVoice(), apply: false, then: restartVoice });
             selectControl(body, nt("Voice", "語音"), "browserVoice", browserVoiceChoices, { when: () => tts() && cfg.ttsEngine === "browser", apply: false, then: restartVoice });
             sliderControl(body, nt("Volume", "音量"), "volume", 0, 100, 5, "%", { when: tts, then: () => { cfg.muted = false; applySettings(); } });
@@ -6285,7 +6946,8 @@
             sleepChips(body);
             actionBar(body, [
                 [nt("Replay sentence", "重播本句"), () => replaySentence()],
-                [nt("Sentence panel", "句子面板"), () => { closePopover(); toggleExpanded(); }]
+                [nt("Sentence panel", "句子面板"), () => { closePopover(); toggleExpanded(); }],
+                [nt("Listen without text", "只聽不看"), () => { closePopover(); listenOnlySet(true); }]
             ]);
         }, "cx-listen");
     }
@@ -6314,9 +6976,21 @@
             box.style.fontSize = Math.min(24, Math.max(18, cfg.size * 0.8)) + "px";
             glow.style.color = cfg.highlightColor;
             glow.style.textShadow = `0 0 8px ${cfg.highlightColor}`;
-            back.style.background = relativeLuminance(cfg.background) > 0.35 ? `color-mix(in srgb, ${cfg.cursorHighlightColor} 20%, ${cfg.background})` : "rgba(5,12,25,.88)";
-            word.style.background = `color-mix(in srgb, ${cfg.classicHighlightColor} 45%, transparent)`;
-            if (shown && shown !== key && box.animate && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+            // The second line shows the chosen highlight look (3.30.43): Box, Soft, Underline or Marker, at its strength.
+            const look = cfg.highlightLook || "box", k = clampNumber(Number(cfg.highlightStrength) || 100, 20, 100) / 100;
+            const pct = n => Math.round(n * k) + "%";
+            Object.assign(back.style, { background: "", boxShadow: "", paddingLeft: "" });
+            for (const part of [lead, word]) Object.assign(part.style, { background: "", textDecoration: "" });
+            if (look === "box") {
+                back.style.background = relativeLuminance(cfg.background) > 0.35 ? `color-mix(in srgb, ${cfg.cursorHighlightColor} 20%, ${cfg.background})` : "rgba(5,12,25,.88)";
+                word.style.background = `color-mix(in srgb, ${cfg.classicHighlightColor} 45%, transparent)`;
+            } else {
+                back.style.background = look === "soft" ? `color-mix(in srgb, ${cfg.cursorHighlightColor} ${pct(16)}, transparent)` : "transparent";
+                if (look === "soft") for (const part of [lead, word]) part.style.background = `color-mix(in srgb, ${cfg.classicHighlightColor} ${pct(30)}, transparent)`;
+                if (look === "underline") for (const part of [lead, word]) part.style.textDecoration = `underline .07em color-mix(in srgb, ${cfg.classicHighlightColor} ${pct(85)}, transparent)`;
+                if (look === "marker") { back.style.boxShadow = `inset 3px 0 0 color-mix(in srgb, ${cfg.classicHighlightColor} ${pct(85)}, transparent)`; back.style.paddingLeft = "12px"; }
+            }
+            if (shown && shown !== key && box.animate && !reducedMotion()) {
                 // The couplet is written out again: each line rises out of a soft blur, the second a beat after the first,
                 // and the marked characters bloom last. Only this small card moves.
                 const ease = "cubic-bezier(.2,.8,.2,1)";
@@ -6410,6 +7084,8 @@
                 [nt("Pictures in the text", "文字中的配圖"), "image", togglePicsInText],
                 [nt("Sentence panel", "句子面板"), "expand", toggleExpanded],
                 [nt("Hands-free reading", "自動閱讀"), "scroll", () => autoScrollMenu(anchor)],
+                [nt("Listen without text", "只聽不看"), "headphones", () => { closePopover(); listenOnlySet(true); }],
+                [comfortOn() ? nt("Comfort reading: on", "舒適閱讀：開") : nt("Comfort reading", "舒適閱讀"), "eye", () => { closePopover(); comfortSet(!comfortOn()); }],
                 narrow && [nt("Settings", "設定"), "settings", () => openSettings()],
                 [nt("Fullscreen", "全螢幕"), "fullscreen", toggleFullscreen],
                 [nt("Find an action", "尋找功能"), "command", openCommands],
@@ -6832,6 +7508,7 @@
     }
 
     function syncChrome() {
+        try { listenSync(); } catch { /* fine */ }
         const refs = ui.refs;
         if (!st.active || !refs.player?.isConnected) return;
         const playing = st.playing && !st.paused;
@@ -6841,6 +7518,8 @@
         const index = shownIndex(), range = chapterRange(index);
         const current = st.queue[index]?.element;
         const away = isNarrating() && !!current && !sentenceOnScreen(current);
+        // Back on the page or screen being read: the view follows the narration again.
+        if (ui.detached && isNarrating() && current && !away) ui.detached = false;
         refs.back.classList.toggle("cx-away", away);
         refs.back.disabled = !away;
         refs.mini.hidden = !(hidden && (isNarrating() || auto.on) && !layerOpen());
@@ -6859,8 +7538,10 @@
             refs.sub.title = nt("Open Bilibili sync", "開啟 Bilibili 同步");
         } else {
             delete refs.sub.dataset.tone;
-            refs.eta.textContent = range ? chapterETA() : "";
-            refs.sub.title = nt("Open contents", "開啟目錄");
+            // While Automatic has handed over to the browser voice, the bar says so (never an Edge voice that is not playing).
+            const standIn = typeof edgeIsOff === "function" && edgeIsOff() && isNarrating();
+            refs.eta.textContent = (range ? chapterETA() : "") + (standIn ? (range ? " · " : "") + nt("Browser voice", "瀏覽器語音") : "");
+            refs.sub.title = standIn ? nt("The browser voice is reading because Edge failed. Listening options › Try Edge again.", "Edge 失敗，目前由瀏覽器語音朗讀。聆聽選項 › 重試 Edge。") : nt("Open contents", "開啟目錄");
         }
         if (ui.lastSource !== bsOn) {
             ui.lastSource = bsOn;
@@ -6915,19 +7596,23 @@
             ![...sentence.getClientRects()].some(r =>
                 down.x >= r.left - 2 && down.x <= r.right + 2 && down.y >= r.top - 2 && down.y <= r.bottom + 2);
 
+        // Pages: a finger tap in the outer strips turns the page, so it does not also play a sentence. A mouse click on text (the
+        // text shows its hover highlight) plays it wherever it is, edges included (your decision, round 17).
+        const touchLike = event => (event.pointerType || down?.type || "mouse") === "touch";
+        const edgeTap = event => touchLike(event) && cfg.navigation === "paginated" && cfg.tapZones && ((event.clientX / innerWidth) < 0.18 || (event.clientX / innerWidth) > 0.82);
         content.addEventListener("click", event => {
             const sentence = event.target.closest(".cnr-sentence");
             if (sentence && ui.anchorArmed) {
                 if (!missedText(sentence)) bsAnchor(st.queue.findIndex(item => item.element === sentence));
                 return;
             }
-            if (!sentence || cfg.sentenceClick !== "play" || missedText(sentence)) return;
+            if (!sentence || cfg.sentenceClick !== "play" || missedText(sentence) || edgeTap(event)) return;
             const index = st.queue.findIndex(item => item.element === sentence);
             if (index >= 0) jumpTo(index);
         });
         content.addEventListener("dblclick", event => {
             const sentence = event.target.closest(".cnr-sentence");
-            if (!sentence || cfg.sentenceClick !== "double") return;
+            if (!sentence || cfg.sentenceClick !== "double" || edgeTap(event)) return;
             const index = st.queue.findIndex(item => item.element === sentence);
             if (index < 0) return;
             getSelection()?.removeAllRanges();
@@ -6937,8 +7622,10 @@
 
         // A tap on empty page area shows or hides the controls; in paginated
         // reading the outer edges turn the page.
+        // Who owns the gesture is decided when it starts: a press inside a panel, graph, menu or dialog belongs to it for good,
+        // even if that panel redraws and the element under the pointer is replaced before the click arrives (round 17).
         listen(root, "pointerdown", event => {
-            down = { x: event.clientX, y: event.clientY, time: performance.now(), type: event.pointerType, popup: !!root.querySelector("#cnr-dictionary-popup,.cx-popover") };
+            down = { x: event.clientX, y: event.clientY, time: performance.now(), type: event.pointerType, popup: !!root.querySelector("#cnr-dictionary-popup,.cx-popover"), ui: readerUIPath(event) };
         }, true);
         // Travel is measured from pointer events: a touch "click" may be reported
         // some distance from where the finger actually was.
@@ -6948,11 +7635,17 @@
         listen(root, "click", event => {
             const start = down;
             down = null;
-            if (!start || event.target.closest(".cx-ui,#cnr-dictionary-popup,.cnr-selection-actions,#cnr-page-nav,button,a,input")) return;
+            // The click's own path, as it was dispatched: a redraw may already have taken its target out of the panel, so the
+            // target's present ancestors cannot say where the click came from.
+            if (!start || start.ui || readerUIPath(event) || !event.target.isConnected) return;
             if (performance.now() - start.time > 500 || start.travel > 10) return;
             if (start.popup || getSelection()?.toString()) { closePopover(); return; }
+            // A mouse click on text (where the hover highlight shows) belongs to the sentence, even in the edge strips: it plays
+            // (or waits for the double click). Blank page in the strips turns the page. A finger tap in the strips turns the
+            // page even on text, since touch shows no highlight (round 16; mouse changed by your decision, round 17).
             const under = document.elementFromPoint(start.x, start.y);
-            if (under?.closest?.(".cnr-sentence") && cfg.sentenceClick !== "off") {
+            const onText = !!under?.closest?.(".cnr-sentence") && cfg.sentenceClick !== "off";
+            if (onText && start.type !== "touch") {
                 if (root.dataset.chrome === "on") showChrome();
                 return;
             }
@@ -6960,6 +7653,10 @@
             if (cfg.navigation === "paginated" && cfg.tapZones && (fraction < 0.18 || fraction > 0.82)) {
                 const forwardOnLeft = cfg.orientation === "vertical";
                 void turnPage((fraction < 0.18) === forwardOnLeft ? 1 : -1);
+                return;
+            }
+            if (onText) {
+                if (root.dataset.chrome === "on") showChrome();
                 return;
             }
             if (start.type === "mouse") showChrome();
@@ -7319,7 +8016,7 @@
             } else pause();
         }
         const job = snippet = {};
-        if (cfg.ttsEngine !== "browser") {
+        if (cfg.ttsEngine !== "browser" && !edgeIsOff()) {
             try {
                 job.request = requestAudio(text);
                 const blob = (await job.request.promise).response;
@@ -7335,6 +8032,7 @@
             } catch (error) {
                 if (snippet !== job) return;
                 job.audio?.pause();
+                if (cfg.ttsEngine === "auto" && !/^(NotAllowedError|AbortError)$/.test(error?.name || "")) edgeGiveUp(error?.message);
                 if (cfg.ttsEngine !== "auto") {
                     stopSnippet();
                     return setStatus(nt("The speech server did not answer", "語音伺服器沒有回應"));
@@ -7926,10 +8624,16 @@
         toggle(g, nt("Justify text", "左右對齊"), "justifyText", { when: () => horizontal() && classic() });
         seg(g, nt("Chinese script", "字形"), "scriptConvert", scriptChoices(), { apply: false, then: refreshScript, help: nt("Converts the text shown and narrated. The source page is not changed.", "轉換顯示與朗讀文字，不修改原網頁。") });
 
-        g = group(p, nt("Eye comfort", "護眼"), { reset: true });
+        g = group(p, nt("Eye comfort", "護眼"), { reset: true, resetKeys: ["dim", "warmth", "focusFade"] });
+        // One switch for long sessions: it sets the calm choices below and elsewhere, and puts back what it changed.
+        toggle(g, nt("Comfort reading", "舒適閱讀"), "comfortReading", { apply: false, then: on => comfortSet(on), help: nt("For long reading and listening: an underline instead of a box, text that stays still while you listen, no zoom, glow or decorative motion, gentler page turns, roomier lines. Cinematic and the original look stay one switch away.", "適合長時間閱讀與聆聽：以底線代替方框、聆聽時文字保持不動、關閉縮放、光暈與裝飾動畫、柔和翻頁、較寬行距。電影字幕與原本外觀隨時可切回。") });
+        { const n = noteText(g, ""); bind(n, () => { n.textContent = comfortSummary(); visibility(n, { when: comfortOn }); }); }
         slider(g, nt("Dim the screen", "調暗畫面"), "dim", 0, 70, 5, "%");
         slider(g, nt("Warm light", "暖色濾光"), "warmth", 0, 100, 5, "%");
         toggle(g, nt("Focus on the current paragraph", "聚焦目前段落"), "focusMode", { help: nt("Fades other paragraphs while a sentence is highlighted.", "有句子被標記時淡化其他段落。") });
+        slider(g, nt("Fade other paragraphs", "其他段落淡化"), "focusFade", 10, 85, 5, "%", { when: () => cfg.focusMode });
+        toggle(g, nt("Calm motion", "平靜動態"), "calmMotion", { help: nt("Stops decorative animation (pulses, slides, zooms). Also on when your system asks for reduced motion.", "停止裝飾動畫（閃動、滑動、縮放）。系統要求減少動態時也會開啟。") });
+        pick(g, nt("Eye-rest reminder", "護眼提醒"), "eyeRest", [[0, nt("Off", "關閉")], [20, nt("Every 20 min", "每 20 分鐘")], [30, nt("Every 30 min", "每 30 分鐘")], [45, nt("Every 45 min", "每 45 分鐘")], [60, nt("Every hour", "每小時")]], { apply: false, help: nt("A quiet note after that much reading. Time away from the page counts as rest.", "閱讀這麼久後顯示一則提示。離開頁面的時間算作休息。") });
 
         g = group(p, nt("Text visibility", "文字清晰度"), { collapsed: true, reset: true });
         slider(g, nt("Text shadow", "文字陰影"), "textShadow", 0, 100, 5, "%");
@@ -7949,6 +8653,7 @@
         seg(g, nt("Direction", "方向"), "orientation", [["horizontal", nt("Horizontal", "橫向")], ["vertical", nt("Vertical", "直向")]]);
         seg(g, nt("Movement", "瀏覽方式"), "navigation", [["continuous", nt("Scroll", "捲動")], ["paginated", nt("Pages", "分頁")]]);
         seg(g, nt("Reading layout", "閱讀版型"), "textLayout", [["classic", nt("Classic", "經典")], ["transcript", nt("Cinematic", "電影字幕")]], { when: continuous });
+        seg(g, nt("Follow the voice", "跟隨朗讀"), "followStyle", [["center", nt("Keep centred", "保持置中")], ["comfort", nt("Comfort scroll", "舒適捲動")]], { apply: false, when: () => continuous() && cfg.textLayout !== "transcript", help: nt("Comfort scroll keeps the text still while the voice moves through the middle of the screen, then moves it once, smoothly.", "舒適捲動：朗讀在畫面中段時文字不動，離開時才平順地移動一次。") });
         toggle(g, nt("Resume where I left off", "回到上次閱讀位置"), "resumePosition");
         toggle(g, nt("Load the next chapter automatically", "自動載入下一章"), "autoLoad", { then: () => autoLoad() });
 
@@ -8007,15 +8712,22 @@
         sourceSwitch(g);
         bsStatusCard(g, true);
         g = group(p, nt("Voice", "語音"), { when: tts, reset: true });
-        pick(g, nt("Engine", "引擎"), "ttsEngine", ENGINES.map(e => [e[0], nt(e[1], e[2])]), { apply: false, then: () => { restartVoice(); syncSettingsControls(); } });
+        pick(g, nt("Engine", "引擎"), "ttsEngine", ENGINES.map(e => [e[0], nt(e[1], e[2])]), { apply: false, then: () => { st.edgeOff = false; restartVoice(); syncSettingsControls(); } });
+        noteText(g, nt("Edge failed, so the browser voice is reading. It stays until you try Edge again.", "Edge 失敗，目前由瀏覽器語音朗讀，直到你重試 Edge。"), { when: edgeIsOff });
+        actionBar(g, [[nt("Try Edge again", "重試 Edge"), edgeRetry]], { when: edgeIsOff });
         pick(g, nt("Voice", "語音"), "voice", edgeVoiceChoices, { apply: false, then: restartVoice, when: usesEdgeVoice });
         pick(g, nt("Voice", "語音"), "browserVoice", browserVoiceChoices, { apply: false, then: restartVoice, when: () => cfg.ttsEngine === "browser" });
         noteText(g, nt("MeloTTS uses its own voice.", "MeloTTS 使用自己的語音。"), { when: () => cfg.ttsEngine === "melo" });
+        slider(g, nt("Edge tries per sentence", "Edge 每句嘗試次數"), "edgeAttempts", 1, 10, 1, "", { when: () => ["auto", "edge"].includes(cfg.ttsEngine) });
+        noteText(g, nt("In Automatic, after the last try the browser voice takes over and stays.", "自動模式下，最後一次嘗試失敗後改用瀏覽器語音，並保持不變。"), { when: () => cfg.ttsEngine === "auto" });
         slider(g, nt("Speed", "速度"), "speed", SPEED_MIN, SPEED_MAX, 0.05, "×");
         slider(g, nt("Volume", "音量"), "volume", 0, 100, 5, "%", { then: () => { cfg.muted = false; applySettings(); } });
         slider(g, nt("Gap between sentences", "句間停頓"), "gap", 0, 1500, 50, "ms");
         seg(g, nt("Repeat each sentence", "重複每一句"), "repeatSentence", [[1, nt("Off", "關閉")], [2, "2×"], [3, "3×"], [0, "∞"]], { apply: false, then: () => { st.repeatDone = 0; syncChrome(); } });
         seg(g, nt("Highlight", "標記"), "highlightMode", [["sentence", nt("Sentence", "句子")], ["word", nt("Word / phrase", "詞語")], ["character", nt("Character", "字元")]]);
+        seg(g, nt("Highlight look", "標記樣式"), "highlightLook", [["box", nt("Box", "方框")], ["soft", nt("Soft", "柔和")], ["underline", nt("Underline", "底線")], ["marker", nt("Marker", "邊線")]], { help: nt("Soft and Underline fill up to the spoken word. Marker is a still line in the margin that moves only between sentences.", "柔和與底線會填到正在朗讀的詞。邊線是頁邊一條靜止的線，只在換句時移動。") });
+        slider(g, nt("Highlight strength", "標記強度"), "highlightStrength", 20, 100, 5, "%", { when: () => cfg.highlightLook && cfg.highlightLook !== "box" });
+        noteText(g, nt("These looks are for the classic layout; Cinematic keeps its own.", "這些樣式用於經典版型；電影字幕保留自己的樣式。"), { when: () => cfg.highlightLook && cfg.highlightLook !== "box" && cfg.textLayout === "transcript" && cfg.navigation !== "paginated" });
         g = group(p, nt("Sentences", "句子"));
         pick(g, nt("Play from a sentence", "從某句開始播放"), "sentenceClick", [["play", nt("Click it", "單擊")], ["double", nt("Double-click it", "雙擊")], ["off", nt("Never on click", "點擊不播放")]]);
         pick(g, nt("Sentence grouping", "分句方式"), "grouping", [["normal", nt("Normal", "一般")], ["dialogue", nt("Dialogue-aware", "對話感知")], ["paragraph", nt("Paragraph", "段落")]], { apply: false, then: () => { applySettings(); changeGrouping(); } });
@@ -9979,7 +10691,7 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
 #cnr-root #cnr-companion .cc-corr .st.s{border:1.5px solid var(--cx-ink-2, #9b9b9b);background:linear-gradient(135deg,var(--cx-surface, #1c1c1c) 42%,var(--cx-ink-2, #9b9b9b) 42% 58%,var(--cx-surface, #1c1c1c) 58%)}
 #cnr-root #cnr-companion .cc-corr .st.o{background:color-mix(in srgb, var(--cx-ink, #7a7a7a) 48%, transparent)}
 #cnr-root #cnr-companion .cc-corr .st.o::after{content:"";position:absolute;left:2.5px;right:2.5px;top:4.7px;height:1.6px;background: var(--rd-card, #1c1c1c)}
-#cnr-root #cnr-companion .cc-corr .cs b.sel::after{content:"✓";position:absolute;right:-6px;top:-7px;width:16px;height:16px;border-radius:50%;background:var(--cx-accent, #6496ff);color:var(--cx-on-accent, #0b0d10);border:2px solid var(--cx-surface, #1c1c1c);box-sizing:border-box;font-size:9px;font-weight:700;display:flex;align-items:center;justify-content:center;line-height:1}
+#cnr-root #cnr-companion .cc-corr .cs b.sel::after{content:"";position:absolute;right:-6px;top:-7px;width:16px;height:16px;border-radius:50%;background:var(--cx-accent, #6496ff);color:var(--cx-on-accent, #0b0d10);border:2px solid var(--cx-surface, #1c1c1c);box-sizing:border-box;font-size:9px;font-weight:700;display:flex;align-items:center;justify-content:center;line-height:1}
 #cnr-root #cnr-companion .cc-corr .sw{width:16px;height:16px;border:1px dotted var(--cx-line, #3a3a3a);flex:none;box-sizing:border-box;position:relative;display:inline-block}
 #cnr-root #cnr-companion .cc-corr .sw.sts{border:0;background:none;width:16px}
 #cnr-root #cnr-companion .cc-corr .sw.sts .st{right:auto;left:2px;bottom:auto;top:2px}
@@ -10017,8 +10729,8 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
 #cnr-root #cnr-companion .cc-corr .r.foc>b{background:var(--cx-accent, #6496ff);color:var(--cx-on-accent, #0b0d10);font-weight:700;border-radius:6px}
 #cnr-root #cnr-companion .cc-corr .r.sel>b{background:var(--cx-accent, #6496ff);color:var(--cx-on-accent, #0b0d10);font-weight:700;border-radius:6px}
 #cnr-root #cnr-companion .cc-corr .r.sel{outline:2px solid var(--cx-accent, #6496ff);outline-offset:1px;border-radius:6px;position:relative}
-#cnr-root #cnr-companion .cc-corr .r.sel::after{content:"✓";position:absolute;right:-8px;top:-9px;width:16px;height:16px;border-radius:50%;background:var(--cx-accent, #6496ff);color:var(--cx-on-accent, #0b0d10);border:2px solid var(--cx-surface, #1c1c1c);box-sizing:border-box;font-size:9px;font-weight:700;display:flex;align-items:center;justify-content:center;line-height:1}
-#cnr-root #cnr-companion .cc-corr .rgrp.sel::after{content:"✓";position:absolute;right:-8px;top:-9px;width:16px;height:16px;border-radius:50%;background:var(--cx-accent, #6496ff);color:var(--cx-on-accent, #0b0d10);border:2px solid var(--cx-surface, #1c1c1c);box-sizing:border-box;font-size:9px;font-weight:700;display:flex;align-items:center;justify-content:center;line-height:1}
+#cnr-root #cnr-companion .cc-corr .r.sel::after{content:"";position:absolute;right:-8px;top:-9px;width:16px;height:16px;border-radius:50%;background:var(--cx-accent, #6496ff);color:var(--cx-on-accent, #0b0d10);border:2px solid var(--cx-surface, #1c1c1c);box-sizing:border-box;font-size:9px;font-weight:700;display:flex;align-items:center;justify-content:center;line-height:1}
+#cnr-root #cnr-companion .cc-corr .rgrp.sel::after{content:"";position:absolute;right:-8px;top:-9px;width:16px;height:16px;border-radius:50%;background:var(--cx-accent, #6496ff);color:var(--cx-on-accent, #0b0d10);border:2px solid var(--cx-surface, #1c1c1c);box-sizing:border-box;font-size:9px;font-weight:700;display:flex;align-items:center;justify-content:center;line-height:1}
 #cnr-root #cnr-companion .cc-corr .rgrp{position:relative}
 #cnr-root #cnr-companion .cc-corr .rgrp.sel{outline:2px solid var(--cx-accent, #6496ff);outline-offset:0;border-radius:7px;padding:0;border:0;margin:0}
 #cnr-root #cnr-companion .cc-corr .hint{font-size:11.5px;line-height:1.45;color:var(--cx-ink-2, #9b9b9b);margin-top:6px}
@@ -10040,7 +10752,7 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
 #cnr-root #cnr-companion .cc-corr .r>i.g{background:linear-gradient(color-mix(in srgb, var(--cx-ink, #7a7a7a) 48%, transparent) 50%,transparent 0) center/1px 4px repeat-y;border:0;border-radius:0}
 #cnr-root #cnr-companion .cc-corr .hr>b.gh{font-size:9.5px;color:color-mix(in srgb, var(--cx-ink, #7a7a7a) 48%, transparent)}
 #cnr-root #cnr-companion .cc-corr .r>i.tkc{outline:2px solid var(--cx-accent, #6496ff);outline-offset:1px;position:relative;z-index:1}
-#cnr-root #cnr-companion .cc-corr .r>i.tkc::after{content:"✓";position:absolute;right:-7px;top:-8px;width:14px;height:14px;border-radius:50%;background:var(--cx-accent, #6496ff);color:var(--cx-on-accent, #0b0d10);border:2px solid var(--cx-surface, #1c1c1c);box-sizing:border-box;font-size:8px;font-weight:700;display:flex;align-items:center;justify-content:center;line-height:1}
+#cnr-root #cnr-companion .cc-corr .r>i.tkc::after{content:"";position:absolute;right:-7px;top:-8px;width:14px;height:14px;border-radius:50%;background:var(--cx-accent, #6496ff);color:var(--cx-on-accent, #0b0d10);border:2px solid var(--cx-surface, #1c1c1c);box-sizing:border-box;font-size:8px;font-weight:700;display:flex;align-items:center;justify-content:center;line-height:1}
 #cnr-root #cnr-companion .cc-corr .r>b.hol{box-shadow:inset 0 0 0 1.5px var(--cx-accent, #6496ff);border-radius:6px;color:color-mix(in srgb, var(--cx-accent, #cfe0ff) 55%, var(--cx-ink, #fff))}
 #cnr-root #cnr-companion .cc-corr .hr>b.hol{box-shadow:inset 0 0 0 1.5px var(--cx-accent, #6496ff);border-radius:6px;color:color-mix(in srgb, var(--cx-accent, #cfe0ff) 55%, var(--cx-ink, #fff))}
 
@@ -10346,6 +11058,27 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
 #cnr-root #cnr-companion .cc-corr .tb{border-color:color-mix(in srgb, var(--cx-ink, #7a7a7a) 72%, transparent)}
 /* Quiet text on the raised scope block: a little closer to the text colour so it keeps 4.5 : 1 on every theme's raised colour. */
 #cnr-root #cnr-companion .cc-corr .sct small{color:color-mix(in srgb, var(--cx-ink-2, #9b9b9b) 68%, var(--cx-ink, #ededed))}
+/* Round 17: the Library matrix keeps room for its selection marks. The ✓ badges stand 8–9 px outside the row or cell and the
+   outlines 1–2 px; the matrix reserves that room inside its own box, so they are never cut off (the cut was worst with one row:
+   the badge itself made the matrix scroll sideways, and the scroll box clipped it). The badges draw over the sticky header. */
+#cnr-root #cnr-companion .cc-corr .mat{padding:0 10px 3px 3px}
+#cnr-root #cnr-companion .cc-corr .mat>.hr{margin-bottom:6px}
+#cnr-root #cnr-companion .cc-corr .rgrp.sel::after,#cnr-root #cnr-companion .cc-corr .r.sel::after,#cnr-root #cnr-companion .cc-corr .r>i.tkc::after{z-index:5}
+#cnr-root #cnr-companion .cc-corr .mat .rgrp.sel,#cnr-root #cnr-companion .cc-corr .mat .r.sel{z-index:3}
+/* Sideways scrolling pins the row labels on the panel colour; the open (and ticked) chapter keeps its accent label there too
+   (its dark text on the panel colour made the number disappear). */
+#cnr-root #cnr-companion .cc-corr .mat.wide .r.foc>b,#cnr-root #cnr-companion .cc-corr .mat.wide .r.sel>b{background:var(--cx-accent, #6496ff);color:var(--cx-on-accent, #0b0d10)}
+/* A chapter with nothing in it is a 12 px row; its label and percentage used normal line height (16.7 px), so the grid track
+   grew past the row and its cells sat below the row's own box, where the selection outline is drawn (round 17). */
+#cnr-root #cnr-companion .cc-corr .r.gap{grid-template-rows:12px}
+#cnr-root #cnr-companion .cc-corr .r.gap>u,#cnr-root #cnr-companion .cc-corr .r.gap>b{line-height:12px;height:12px;font-size:11px;overflow:visible}
+#cnr-root #cnr-companion .cc-corr .r.gap>i{box-sizing:border-box}
+
+/* Round 17: every selection badge draws its tick centred in the circle (a drawn check, not the ✓ glyph: the glyph's size and
+   centre came from whatever font it fell back to, and the list badge's font rule was invalid, so its tick spilled past the circle). */
+#cnr-root{--cx-check:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2012%2012%22%3E%3Cpath%20d%3D%22M2.7%206.2%205%208.5%209.3%203.7%22%20fill%3D%22none%22%20stroke%3D%22%230b0d10%22%20stroke-width%3D%221.9%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%2F%3E%3C%2Fsvg%3E")}
+#cnr-root #cnr-companion .cc-corr .cs b.sel::after,#cnr-root #cnr-companion .cc-corr .r.sel::after,#cnr-root #cnr-companion .cc-corr .rgrp.sel::after,#cnr-root #cnr-companion .cc-corr .r>i.tkc::after,#cnr-root #cnr-companion .cc-corr .tk,#cnr-root #cnr-companion .cc-corr .tkb,#cnr-root #cnr-companion .cc-corr .sw.tkd{content:"";font-size:0;line-height:0;color:transparent;background:var(--cx-check) center/72% 72% no-repeat,var(--cx-accent, #6496ff);display:block;padding:0}
+#cnr-root #cnr-companion .cc-corr .sw.tkd{display:inline-block}
 
 
 /* The Read tab, as the approved boards draw it. Class names are the boards' own, under .rd. */
@@ -10419,7 +11152,6 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
 #cnr-root #cnr-companion #cc-more .cx-btn.rd-it[hidden] { display: none; }
 #cnr-root #cnr-companion #cc-more .cx-btn.rd-it:hover:not(:disabled) { background: var(--rd-raise, #242424); }
 #cnr-root #cnr-companion #cc-more .cx-btn.rd-it:disabled { opacity: .5; }
-#cnr-root #cnr-companion #cc-more .rd-rm .rd-g { color: #ff7b72; }
 #cnr-root #cnr-companion #cc-more .rd-g { width: 36px; height: 36px; border-radius: 11px; background: var(--rd-raise, #2a2a2a); display: flex; align-items: center; justify-content: center; flex: none; color: var(--cx-ink, #ededed); }
 #cnr-root #cnr-companion #cc-more .rd-ib { flex: 1; min-width: 0; }
 #cnr-root #cnr-companion #cc-more .rd-ib b { display: block; font-weight: 500; font-size: 14.5px; line-height: 1.3; }
@@ -10518,7 +11250,6 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
 #cnr-root #cnr-companion #cc-results .rd-hit.cc-hit.is-cur { background: var(--rd-raise, #242424); }
 #cnr-root #cnr-companion #cc-results .rd-hit.cc-hit .rd-sm { margin: 0; padding: 0 12px; font-size: 13px; min-height: 36px; }
 #cnr-root #cnr-companion #cc-search-btn#cc-search-btn.cx-on { background: var(--cx-active) !important; color: var(--cx-accent, #6496ff) !important; border-color: color-mix(in srgb, var(--cx-accent, #6496ff) 55%, transparent) !important; }
-#cnr-root #cnr-companion #cc-search-btn.cx-on svg { stroke: var(--cx-on-accent, #0b0d10); }
 #cnr-root #cnr-companion #cc-searchbar input#cc-q::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }
 /* All links (board 12) */
 #cnr-root #cnr-companion[data-links="1"] > :is(.cx-drawer-header, .cc-tabs, #cc-novelstatus, #cc-top, #cc-stripwrap, #cc-foot, #cc-dock, #cc-searchbar, #cc-go, #cc-results, #cc-links, #cc-empty, #cc-pickbar, #cc-problems) { display: none !important; }
@@ -10616,7 +11347,8 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
 #cnr-root #cnr-companion .rd-primary { height: 48px; border-radius: 12px; background: var(--cx-accent, #6496ff); color: var(--cx-on-accent, #0b0d10); border: 0; font-weight: 700; margin: auto 0 16px; display: flex; align-items: center; justify-content: center; flex: none; }
 /* Problems (boards 13, 13b) */
 #cnr-root #cnr-companion #cc-err-title { display: none; font-size: 17px; font-weight: 700; line-height: 1.3; }
-#cnr-root #cnr-companion[data-err="1"] #cc-err-title { display: block; }
+/* One heading, "Comic" (漫畫), when there is no comic to pick: no comic set for the book, the launcher not running, or both. */
+#cnr-root #cnr-companion:is([data-err="1"], [data-nocomic="1"]) #cc-err-title { display: block; }
 #cnr-root #cnr-companion[data-err="1"] .cc-title { display: none; }
 #cnr-root #cnr-companion[data-err="1"] :is(#cc-reload, #cc-search-btn) { display: none; }
 #cnr-root #cnr-companion[data-err="1"] > :is(.cc-tabs, #cc-novelstatus, #cc-top, #cc-stripwrap, #cc-foot, #cc-dock, #cc-empty, #cc-subtabs) { display: none !important; }
@@ -10777,7 +11509,7 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
 /* More sheet: three groups of rows, 12 px between groups, none inside */
 #cnr-root #cnr-companion #cc-more .rd-grp { display: flex; flex-direction: column; }
 #cnr-root #cnr-companion #cc-more .rd-grp[hidden] { display: none; }
-#cnr-root #cnr-companion #cc-more .rd-grp + .rd-grp:not([hidden]) { margin-top: 12px; }
+#cnr-root #cnr-companion #cc-more .rd-grp + .rd-grp:not([hidden]) { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--cx-line, #2a2a2a); }
 #cnr-root #cnr-companion #cc-more .rd-grp .cx-btn.rd-it.rd-gs { margin-top: 0; }
 #cnr-root #cnr-companion .cc-tools #cc-inline-btn[aria-pressed="true"] { background: var(--cx-active) !important; border-color: color-mix(in srgb, var(--cx-accent, #6496ff) 55%, transparent) !important; color: var(--cx-accent, #6496ff) !important; }
 #cnr-root #cnr-companion[data-nocomic="1"] #cc-inline-btn, #cnr-root #cnr-companion[data-err="1"] #cc-inline-btn { display: none; }
@@ -10807,6 +11539,77 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
 #cnr-root #cnr-companion #cc-corr-btn { position: relative; }
 #cnr-root #cnr-companion #cc-corr-btn .cc-warn { position: absolute; top: -5px; right: -5px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px; background: #e5534b; color: #fff; font: 700 10.5px/17px system-ui, sans-serif; text-align: center; box-shadow: 0 0 0 2px var(--cx-surface, #1c1c1c); cursor: pointer; }
 #cnr-root #cnr-companion #cc-corr-btn .cc-warn:focus-visible { outline: 2px solid var(--cx-ink, #fff); outline-offset: 1px; }
+/* Manage placements (round 17): the same menu in the Correspondence card and in More on the Read tab. */
+#cnr-root #cnr-companion .menu.placemenu { display: flex; flex-direction: column; gap: 6px; padding: 0; background: none; border: 0; margin: 8px 0 0; }
+#cnr-root #cnr-companion .placemenu .mh { font-size: 11.5px; font-weight: 700; color: var(--cx-ink-2, #9b9b9b); margin: 4px 2px 0; }
+#cnr-root #cnr-companion .placemenu .mh:first-child { margin-top: 0; }
+#cnr-root #cnr-companion .placemenu .opt4 { display: flex; align-items: center; gap: 12px; background: var(--rd-sunk, #121212); border-radius: 10px; padding: 10px 12px; }
+#cnr-root #cnr-companion .placemenu .opt4 > span:first-child { flex: 1; min-width: 0; display: block; }
+#cnr-root #cnr-companion .placemenu .opt4 b { display: block; font-size: 13px; line-height: 1.3; color: var(--cx-ink, #ededed); font-weight: 700; }
+#cnr-root #cnr-companion .placemenu .opt4 small { display: block; font-size: 12px; line-height: 1.35; color: var(--cx-ink-2, #9b9b9b); margin-top: 2px; }
+#cnr-root #cnr-companion .placemenu .bs { display: flex; flex-direction: column; gap: 4px; flex: none; }
+#cnr-root #cnr-companion .placemenu .pill4 { height: 32px; min-width: 62px; padding: 0 12px; border-radius: 16px; border: 0; background: var(--rd-raise, #2a2a2a); color: var(--cx-ink, #ededed); font-size: 12.5px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; }
+#cnr-root #cnr-companion .placemenu .pill4 b { display: inline; font-size: inherit; color: inherit; }
+#cnr-root #cnr-companion .placemenu .pill4 i { font-style: normal; color: var(--cx-ink-2, #9b9b9b); font-weight: 600; }
+#cnr-root #cnr-companion .placemenu .pill4.dgp { color: #ff7a63; }
+#cnr-root #cnr-companion[data-tone="light"] .placemenu .pill4.dgp, #cnr-root[data-tone="light"] #cnr-companion .placemenu .pill4.dgp { color: #b3261e; }
+#cnr-root #cnr-companion .placemenu > .as { font-size: 12px; line-height: 1.4; color: var(--cx-ink-2, #9b9b9b); margin: 2px 2px 0; }
+#cnr-root #cnr-companion .placemenu .lnk { background: none; border: 0; padding: 0; color: var(--cx-accent, #6496ff); font: inherit; font-weight: 700; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+#cnr-root #cnr-companion #cc-more .rd-plbox { margin: 0 0 6px 22px; padding-left: 8px; border-left: 2px solid var(--cx-line, #2a2a2a); display: flex; flex-direction: column; gap: 6px; }
+#cnr-root #cnr-companion #cc-more .rd-plbox[hidden] { display: none; }
+#cnr-root #cnr-companion .rd-plseg { display: flex; flex-wrap: wrap; gap: 4px; padding: 3px; border-radius: 12px; background: var(--rd-sunk, #121212); }
+#cnr-root #cnr-companion .rd-plseg button { flex: 1 1 auto; min-height: 30px; padding: 0 10px; border-radius: 9px; border: 0; background: none; color: var(--cx-ink-2, #9b9b9b); font-size: 12.5px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+#cnr-root #cnr-companion .rd-plseg button.is-on { background: var(--cx-active); color: var(--cx-ink, #ededed); font-weight: 700; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cx-accent, #6496ff) 55%, transparent); }
+#cnr-root #cnr-companion .rd-plname { font-size: 12px; color: var(--cx-ink-2, #9b9b9b); margin: 0 2px; }
+#cnr-root #cnr-companion #cc-more .rd-plbox .placemenu { margin-top: 0; }
+/* The question's optional tick box (Accept the new suggestions), off unless ticked. */
+#cnr-root #cnr-companion .rd-acheck { display: flex; align-items: center; gap: 8px; margin: 6px 0 2px; font-size: 13px; color: var(--cx-ink, #ededed); cursor: pointer; }
+#cnr-root #cnr-companion .rd-acheck[hidden] { display: none; }
+#cnr-root #cnr-companion .rd-acheck input { width: 18px; height: 18px; margin: 0; accent-color: var(--cx-accent, #6496ff); }
+/* History: a screen of its own, opened from More (Read tab) or from Manage placements; never inside the menu. */
+#cnr-root #cnr-companion[data-hist="1"] > :is(.cx-drawer-header, .cc-tabs, #cc-subtabs, #cc-overview, #cc-novelstatus, #cc-top, #cc-stripwrap, #cc-foot, #cc-dock, #cc-searchbar, #cc-go, #cc-results, #cc-links, #cc-linksview, #cc-empty, #cc-pickbar, #cc-problems) { display: none !important; }
+#cnr-root #cnr-companion #cc-histview #cc-history { padding: 0; }
+#cnr-root #cnr-companion .rd-acheck input { appearance: none; -webkit-appearance: none; flex: none; width: 20px; height: 20px; margin: 0; border: 2px solid var(--cx-ink-2, #9b9b9b); border-radius: 6px; background: transparent; display: grid; place-items: center; cursor: pointer; }
+#cnr-root #cnr-companion .rd-acheck input:checked { background: var(--cx-accent, #6496ff); border-color: var(--cx-accent, #6496ff); }
+#cnr-root #cnr-companion .rd-acheck input:checked::after { content: ""; width: 5px; height: 10px; margin-top: -2px; border: solid var(--cx-on-accent, #0b0d10); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+#cnr-root #cnr-companion .rd-acheck input:focus-visible { outline: 2px solid var(--cx-accent, #6496ff); outline-offset: 2px; }
+/* An open More sheet stays readable: the Undo notice waits behind it and shows again when the sheet closes. */
+#cnr-root #cnr-companion:has(#cc-more[open]) > .cc-toast { visibility: hidden; }
+/* Only the picture (full screen): the close button hides and returns with the bottom pill, and the strip shows no scrollbar
+   (it still scrolls by wheel, touch, drag and keys). */
+#cnr-root #cnr-companion[data-focus="1"] #cc-focusclose#cc-focusclose { transition: opacity .25s ease, transform .25s ease; }
+#cnr-root #cnr-companion[data-focus="1"] #cc-focusclose#cc-focusclose.cc-idle { opacity: 0; transform: translateY(-12px); pointer-events: none; }
+#cnr-root #cnr-companion[data-focus="1"] #cc-scroll { scrollbar-width: none; scrollbar-gutter: auto; }
+#cnr-root #cnr-companion[data-focus="1"] #cc-scroll::-webkit-scrollbar { display: none; width: 0; height: 0; }
+@media (prefers-reduced-motion: reduce) { #cnr-root #cnr-companion[data-focus="1"] #cc-focusclose#cc-focusclose { transition: none; } }
+/* In full screen the footer is gone, so the Undo notice sits above the bottom pill instead of on it. */
+#cnr-root #cnr-companion[data-focus="1"] > .cc-toast { position: absolute; left: 16px; right: 16px; bottom: calc(24px + 62px + 10px); }
+
+/* ---- 3.30.38: the More sheet. The title stays above a list that scrolls on its own; every row and sub-row has one format. ---- */
+#cnr-root #cnr-companion #cc-more#cc-more.cc-sheet { overflow: hidden; }
+#cnr-root #cnr-companion #cc-more .rd-sh { position: static; top: auto; margin-bottom: 4px; }
+#cnr-root #cnr-companion #cc-more .rd-sbody { max-height: var(--rd-sbody-max, 60vh); overflow-y: auto; overscroll-behavior: contain; margin: 0 -16px; padding: 0 16px 2px; scrollbar-width: none; }
+#cnr-root #cnr-companion #cc-more .rd-sbody::-webkit-scrollbar { display: none; }
+#cnr-root #cnr-companion #cc-more .rd-rmlist.placemenu { display: flex; flex-direction: column; gap: 6px; margin: 0 0 6px 22px; padding: 0 0 0 8px; background: none !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; border-radius: 0; }
+#cnr-root #cnr-companion #cc-more .rd-rmlist.placemenu[hidden] { display: none; }
+#cnr-root #cnr-companion #cc-more #cc-rdpl-menu#cc-rdpl-menu.placemenu { background: none !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+/* The question card is a solid card over a dimmed panel, never see-through, and sits just above the bottom bar. */
+#cnr-root #cnr-companion > #cc-ask.rd-askcard { bottom: calc(var(--cc-foot-h, 76px) + 12px); z-index: 46; background: color-mix(in srgb, var(--cx-ink, #fff) 7%, var(--cx-surface, #1c1c1c)) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; box-shadow: 0 10px 36px rgba(0, 0, 0, .55); }
+#cnr-root #cnr-companion:has(> #cc-ask.rd-askcard:not([hidden]))::after { content: ""; position: absolute; inset: 0; background: rgba(8, 6, 14, .55); z-index: 45; pointer-events: none; }
+/* Manage placements on the Correspondence tab: one frame with an even inset; the list inside is not a second box. */
+#cnr-root #cnr-companion .cc-corr #cc-corr-actions:has(> .placemenu) { padding: 12px; }
+#cnr-root #cnr-companion .cc-corr #cc-corr-actions > #cc-corr-menu#cc-corr-menu.placemenu { background: none !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; border: 0 !important; box-shadow: none !important; border-radius: 0; padding: 0; margin: 12px 0 0; gap: 6px; }
+#cnr-root #cnr-companion .placemenu .mh { margin: 6px 0 0; }
+#cnr-root #cnr-companion .placemenu > .mh:first-child { margin-top: 0; }
+#cnr-root #cnr-companion .placemenu > .as { margin: 4px 0 0; }
+/* The docked Undo notice: when it is the last thing in the panel (no bottom bar) it keeps clear of the panel's edge. */
+#cnr-root #cnr-companion > .cc-toast.is-last { margin-bottom: max(12px, env(safe-area-inset-bottom)); }
+/* The docked notice is a card of its own: a tinted surface with a hairline, not text on the panel. */
+#cnr-root #cnr-companion > #cc-toast#cc-toast:not(:where([data-x])) { background: color-mix(in srgb, var(--cx-ink, #fff) 9%, var(--cx-surface, #1c1c1c)) !important; border: 1px solid color-mix(in srgb, var(--cx-ink, #fff) 10%, transparent); border-radius: 14px; padding: 6px 6px 6px 14px; min-height: 44px; box-shadow: none; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+#cnr-root #cnr-companion[data-focus="1"] > #cc-toast#cc-toast:not(:where([data-x])) { background: var(--rd-float, rgba(20, 20, 20, .9)) !important; -webkit-backdrop-filter: blur(20px) saturate(160%) !important; backdrop-filter: blur(20px) saturate(160%) !important; box-shadow: 0 6px 24px rgba(0, 0, 0, .45); }
+#cnr-root #cnr-companion > #cc-toast span { line-height: 1.35; }
+/* Downloads › Activity: the link to Activity keeps the same gap from the card below as cards keep from each other. */
+#cnr-root #cnr-downloads .cx-chips.cx-dl-actlink { margin: 0 0 14px; }
 
 
 /* Edit link (boards 27b and 27c) */
@@ -10933,7 +11736,189 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
 #cnr-root #cnr-companion #cc-editlink .el-bar { height: 32px; margin-top: 12px; }
 #cnr-root #cnr-companion #cc-editlink .bub { padding: 7px 10px; }
 
-`;
+
+/* ---- Comfort reading (3.30.43) ---- */
+/* Highlight looks, classic layout. Box (the original) is untouched; Cinematic keeps its own look. */
+#cnr-root#cnr-root#cnr-root:is([data-look="soft"],[data-look="underline"],[data-look="marker"])[data-text-layout="classic"] #cnr-content .cnr-sentence.cnr-speaking,
+#cnr-root#cnr-root#cnr-root:is([data-look="soft"],[data-look="underline"],[data-look="marker"])[data-text-layout="classic"] #cnr-content .cnr-sentence.cnr-speaking:hover {
+  background-color: transparent !important; background-image: none !important; box-shadow: none !important; color: var(--fg) !important;
+}
+#cnr-root#cnr-root#cnr-root:is([data-look="soft"],[data-look="underline"],[data-look="marker"])[data-text-layout="classic"] #cnr-content .cnr-sentence.cnr-speaking .cnr-spoken-word {
+  background: transparent !important; box-shadow: none !important;
+}
+/* Soft: a faint tint on the sentence; what has been said so far is a little stronger. It eases in and out. */
+#cnr-root[data-look="soft"][data-text-layout="classic"] #cnr-content .cnr-sentence { transition: background-color .28s ease; }
+#cnr-root#cnr-root#cnr-root[data-look="soft"][data-text-layout="classic"] #cnr-content .cnr-sentence.cnr-speaking {
+  background-color: color-mix(in srgb, var(--cursor-highlight-color) var(--hl-tint, 16%), transparent) !important;
+}
+#cnr-root#cnr-root#cnr-root[data-look="soft"][data-text-layout="classic"] #cnr-content .cnr-sentence.cnr-speaking :is(.cnr-spoken-done, .cnr-spoken-word) {
+  background: color-mix(in srgb, var(--classic-highlight-color) var(--hl-tint2, 30%), transparent) !important; border-radius: .08em;
+  -webkit-box-decoration-break: clone; box-decoration-break: clone;
+}
+/* Underline: a thin line under what has been said, growing word by word; in sentence mode, under the whole sentence. */
+#cnr-root#cnr-root#cnr-root[data-look="underline"][data-text-layout="classic"] #cnr-content .cnr-sentence.cnr-speaking:not(.cnr-granular),
+#cnr-root#cnr-root#cnr-root[data-look="underline"][data-text-layout="classic"] #cnr-content .cnr-sentence.cnr-speaking :is(.cnr-spoken-done, .cnr-spoken-word) {
+  text-decoration-line: underline !important; text-decoration-thickness: .07em !important; text-underline-offset: .32em; text-decoration-skip-ink: none;
+  text-decoration-color: color-mix(in srgb, var(--classic-highlight-color) var(--hl-line, 85%), transparent) !important;
+}
+#cnr-root#cnr-root#cnr-root[data-look="underline"][data-text-layout="classic"] #cnr-content .cnr-sentence.cnr-speaking:not(.cnr-granular) {
+  text-decoration-color: color-mix(in srgb, var(--classic-highlight-color) var(--hl-line2, 45%), transparent) !important;
+}
+#cnr-root[data-look="underline"][data-orientation="vertical"] #cnr-content .cnr-sentence { text-underline-position: right; }
+/* Marker: nothing on the text; one still bar beside the sentence's lines, gliding between sentences. */
+#cnr-root #cnr-content .cnr-markbar {
+  position: absolute; display: block; border-radius: 2px; pointer-events: none; z-index: 1;
+  background: color-mix(in srgb, var(--classic-highlight-color) var(--hl-line, 85%), transparent);
+  transition: top .22s ease, left .22s ease, height .22s ease, width .22s ease;
+}
+#cnr-root[data-calm="1"] #cnr-content .cnr-markbar { transition-duration: .12s; }
+
+/* How much other paragraphs fade while one is read (the existing focus setting, with its own strength); it eases. */
+#cnr-root[data-focus="true"] #cnr-content:has(.cnr-speaking) p:not(:has(.cnr-speaking)) { opacity: calc(1 - var(--focus-fade, .7)); transition: opacity .35s ease; }
+
+/* Calm motion: decorative keyframe animations (pulses, rings, slides) settle at once; fades stay. */
+#cnr-root[data-calm="1"] *, #cnr-root[data-calm="1"] *::before, #cnr-root[data-calm="1"] *::after {
+  animation-duration: 1ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important;
+}
+
+/* Listen without text: the text is not drawn at all (and costs nothing to keep); a still screen instead. */
+#cnr-root[data-listen="1"] #cnr-content { visibility: hidden !important; content-visibility: hidden; }
+#cnr-root[data-listen="1"] :is(#cnr-player, .cx-floating, #cnr-mini, .cnr-mini, #cnr-mini-back, .cnr-progress-line, #cnr-clock) { display: none !important; }
+#cnr-root #cnr-listen {
+  position: fixed; inset: 0; z-index: 30; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  background: var(--bg); color: var(--fg); font-family: var(--cx-ui-font, system-ui, sans-serif); text-align: center; padding: 24px;
+}
+#cnr-root #cnr-listen .cl-book { font-size: 13px; color: var(--cx-ink-2, #9b9b9b); }
+#cnr-root #cnr-listen .cl-chapter { font-size: 22px; font-weight: 600; max-width: 34em; }
+#cnr-root #cnr-listen .cl-where { display: flex; gap: 14px; font-size: 13.5px; color: var(--cx-ink-2, #9b9b9b); font-variant-numeric: tabular-nums; margin-top: 6px; }
+#cnr-root #cnr-listen .cl-line { width: min(320px, 70vw); height: 3px; border-radius: 2px; background: color-mix(in srgb, var(--fg) 14%, transparent); }
+#cnr-root #cnr-listen .cl-line i { display: block; height: 100%; border-radius: 2px; background: color-mix(in srgb, var(--cursor-highlight-color) 80%, transparent); transition: width .4s ease; }
+#cnr-root #cnr-listen .cl-ctl { display: flex; align-items: center; gap: 18px; margin: 22px 0 18px; }
+#cnr-root #cnr-listen .cl-btn { width: 48px; height: 48px; border-radius: 999px; border: 0; background: color-mix(in srgb, var(--fg) 8%, transparent); color: var(--fg); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+#cnr-root #cnr-listen .cl-play { width: 64px; height: 64px; border-radius: 999px; border: 0; background: var(--cursor-highlight-color, #6496ff); color: #0b1020; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+#cnr-root #cnr-listen :is(.cl-btn, .cl-play, .cl-show):focus-visible { outline: 2px solid var(--cursor-highlight-color, #6496ff); outline-offset: 3px; }
+#cnr-root #cnr-listen .cl-show { height: 36px; padding: 0 16px; border-radius: 999px; }
+
+
+@supports (--cnr-skin: 1) {
+/* =====================================================================================================================
+   Panel skin (round 17). One look for every panel: Settings, Contents, Downloads, Activity, Bilibili, the comic panel.
+   Styling only: it changes no layout, order or behaviour. It sets colour, fill, corner radius, edge colour and icon
+   stroke, and never a size, padding, margin, border width, font size or weight, so every box keeps the exact position and
+   size it had (test/audit/skin.js checks this). Loaded last, so it is the final word on the properties it sets, and it
+   reads the theme's own colours (--cx-ink, --cx-accent …), so every theme and custom colour carries through.
+   ===================================================================================================================== */
+#cnr-root {
+  --sk-tint: color-mix(in srgb, var(--cx-ink, #ededed) 8%, transparent);        /* secondary buttons, the ✕ */
+  --sk-tint-hover: color-mix(in srgb, var(--cx-ink, #ededed) 14%, transparent);
+  --sk-sunk: color-mix(in srgb, #000 24%, transparent);                          /* inputs, selects, segment tracks */
+  --sk-line: color-mix(in srgb, var(--cx-ink, #ededed) 11%, transparent);        /* hairlines and card edges */
+  --sk-on: color-mix(in srgb, var(--cx-accent, #6496ff) 22%, transparent);      /* selected or switched-on fill */
+  --sk-on-edge: color-mix(in srgb, var(--cx-accent, #6496ff) 60%, transparent); /* its hairline */
+}
+#cnr-root[data-tone="light"] { --sk-sunk: color-mix(in srgb, var(--cx-ink, #222) 7%, transparent); }
+
+/* ---- Header: small round icon buttons, the same round ✕ ---- */
+#cnr-root :is(.cx-drawer, #cnr-companion) .cx-drawer-header .cx-iconbtn,
+#cnr-root #cnr-companion > .cc-header .cx-iconbtn {
+  border-radius: 999px !important; border-color: transparent !important; background: transparent !important; box-shadow: none !important;
+  color: var(--cx-ink-2, #9b9b9b) !important;
+  transition: background-color .12s ease, color .12s ease;
+}
+#cnr-root :is(.cx-drawer, #cnr-companion) .cx-drawer-header .cx-iconbtn:hover,
+#cnr-root #cnr-companion > .cc-header .cx-iconbtn:hover { background: var(--sk-tint) !important; color: var(--cx-ink, #ededed) !important; }
+/* Switched on (search open, pictures in the text, Correspondence…): every header toggle the same way, hovered or not. */
+#cnr-root :is(.cx-drawer, #cnr-companion) .cx-drawer-header .cx-iconbtn:is(.cx-on, [aria-pressed="true"]):is(*, :hover),
+#cnr-root #cnr-companion > .cc-header .cx-iconbtn:is(.cx-on, [aria-pressed="true"]):is(*, :hover) {
+  background: var(--sk-on) !important; color: var(--cx-accent, #6496ff) !important; border-color: var(--sk-on-edge) !important;
+}
+#cnr-root :is(.cx-drawer, #cnr-companion) .cx-drawer-header .cx-iconbtn:is(.cx-on, [aria-pressed="true"]) svg,
+#cnr-root #cnr-companion > .cc-header .cx-iconbtn:is(.cx-on, [aria-pressed="true"]) svg { stroke: currentColor !important; }
+#cnr-root :is(.cx-drawer, #cnr-companion) .cx-iconbtn svg { stroke-width: 1.8; }
+#cnr-root :is(.cx-drawer, #cnr-companion) .cx-drawer-close.cx-drawer-close,
+#cnr-root #cnr-companion #cc-focusclose#cc-focusclose {
+  border-radius: 999px !important;
+  border-color: transparent !important; background: var(--sk-tint) !important; color: var(--cx-ink, #ededed) !important; box-shadow: none !important;
+}
+#cnr-root :is(.cx-drawer, #cnr-companion) .cx-drawer-close.cx-drawer-close:hover { background: var(--sk-tint-hover) !important; }
+#cnr-root :is(.cx-drawer, #cnr-companion) .cx-drawer-close svg { stroke-width: 2; }
+
+/* ---- Buttons: thin pills. Secondary = tinted, primary = accent, switched on = accent tint with a hairline. ---- */
+#cnr-root :is(.cx-drawer, #cnr-companion) .cx-btn:not(:where(.rd-it, .cx-theme, .cx-swatch, .rd-ldone, .rd-shx)),
+#cnr-root #cnr-companion .cc-corr :is(.ab > button, .mn, .key, .pill4),
+#cnr-root #cnr-companion .rd-askcard .ab > button {
+  border-radius: 999px !important;
+  border-color: transparent !important; background: var(--sk-tint) !important; color: var(--cx-ink, #ededed) !important; box-shadow: none !important;
+  transition: background-color .12s ease, box-shadow .12s ease;
+}
+#cnr-root :is(.cx-drawer, #cnr-companion) .cx-btn:not(:where(.rd-it, .cx-theme, .cx-swatch, .rd-ldone, .rd-shx)):hover,
+#cnr-root #cnr-companion .cc-corr :is(.ab > button, .mn, .key, .pill4):hover { background: var(--sk-tint-hover) !important; }
+#cnr-root :is(.cx-drawer, #cnr-companion) .cx-btn.cx-primary:not(:where(.rd-it)),
+#cnr-root #cnr-companion .cc-corr .ab > button.pr2,
+#cnr-root #cnr-companion .rd-askcard .ab > button.cx-primary {
+  background: var(--cx-accent, #6496ff) !important; color: var(--cx-on-accent, #0b0d10) !important;
+}
+#cnr-root :is(.cx-drawer, #cnr-companion) .cx-btn.cx-primary:not(:where(.rd-it)):hover,
+#cnr-root #cnr-companion .cc-corr .ab > button.pr2:hover { background: color-mix(in srgb, var(--cx-accent, #6496ff) 86%, var(--cx-ink, #fff)) !important; }
+#cnr-root :is(.cx-drawer, #cnr-companion) .cx-btn:not(:where(.rd-it)):is(.cx-on, [aria-pressed="true"]),
+#cnr-root #cnr-companion .cc-corr :is(.mn.on, .ab > button.on) {
+  background: var(--sk-on) !important; box-shadow: inset 0 0 0 1px var(--sk-on-edge) !important;
+}
+#cnr-root :is(.cx-drawer, #cnr-companion) .cx-btn.cx-quiet:not(:where(.rd-it)) { background: transparent !important; color: var(--cx-ink-2, #9b9b9b) !important; }
+#cnr-root :is(.cx-drawer, #cnr-companion) .cx-btn.cx-quiet:not(:where(.rd-it)):hover { color: var(--cx-ink, #ededed) !important; background: var(--sk-tint) !important; }
+#cnr-root #cnr-companion .cc-corr :is(.ab > button.dg, .pill4.dgp) { color: #ff7a63 !important; }
+#cnr-root[data-tone="light"] #cnr-companion .cc-corr :is(.ab > button.dg, .pill4.dgp) { color: #b3261e !important; }
+#cnr-root :is(.cx-drawer, #cnr-companion) .cx-btn:disabled { opacity: .4; }
+/* Round icon-only buttons in the body: ⋯, ‹ ›, chapter arrows. */
+#cnr-root #cnr-companion :is(.cc-morebtn, #cc-prev, #cc-next.cx-iconbtn, .cc-corr .nv),
+#cnr-root .cx-drawer .cx-btn.cx-chip:is([aria-label="Previous"], [aria-label="Next"]) {
+  border-radius: 999px !important; border-color: transparent !important; background: var(--sk-tint) !important;
+}
+
+/* ---- Fields: inputs and selects sit in the same sunk shape ---- */
+#cnr-root :is(.cx-drawer, #cnr-companion) :is(input[type="text"], input[type="search"], input[type="number"], input:not([type]), select.cx-select, .cx-hex, .cnr-settings-search):not(:where(.cx-range, .cx-switch, .cc-title select, .cc-header select)) {
+  border-color: transparent !important; border-radius: 12px !important; background-color: var(--sk-sunk) !important; box-shadow: none !important;
+}
+/* A field that sits inside a field-shaped wrapper (the find bar) is part of it: no fill of its own, no ring of its own. */
+#cnr-root #cnr-companion .rd-in :is(input, select) { background-color: transparent !important; box-shadow: none !important; outline: none !important; }
+/* The comic title picker stays plain text in the header. */
+#cnr-root #cnr-companion > .cc-header select.cx-select, #cnr-root #cnr-companion .cc-title select { background: transparent !important; }
+
+/* ---- Segmented switches: a sunk track, the chosen part tinted with the accent hairline ---- */
+#cnr-root :is(.cx-drawer, #cnr-companion) .cx-seg:not(.cx-downloads-tabs):not([role="tablist"]),
+#cnr-root #cnr-companion .cc-corr .seg, #cnr-root #cnr-companion .cc-corr .mseg {
+  background: var(--sk-sunk) !important; border-color: transparent !important; border-radius: 12px !important; box-shadow: none !important;
+}
+#cnr-root :is(.cx-drawer, #cnr-companion) .cx-seg:not(.cx-downloads-tabs):not([role="tablist"]) > button,
+#cnr-root #cnr-companion .cc-corr :is(.seg, .mseg) > button { border-radius: 9px !important; border-color: transparent !important; background: transparent !important; box-shadow: none !important; color: var(--cx-ink-2, #9b9b9b) !important; }
+#cnr-root :is(.cx-drawer, #cnr-companion) .cx-seg:not(.cx-downloads-tabs):not([role="tablist"]) > button:is(.cx-on, .on, [aria-pressed="true"]),
+#cnr-root #cnr-companion .cc-corr :is(.seg, .mseg) > button:is(.on, [aria-pressed="true"]) {
+  background: var(--sk-on) !important; box-shadow: inset 0 0 0 1px var(--sk-on-edge) !important; color: var(--cx-ink, #ededed) !important;
+}
+
+/* ---- Section headings: quiet grey labels (the accent is kept for things you can press or have chosen) ---- */
+#cnr-root #cnr-typography-panel .cnr-tab-page h3,
+#cnr-root #cnr-typography-panel .cnr-tab-page summary,
+#cnr-root .cx-drawer .cx-group > h3 { color: var(--cx-ink-2, #9b9b9b) !important; }
+#cnr-root #cnr-typography-panel .cnr-tab-page summary::marker { color: var(--cx-ink-2, #9b9b9b); }
+
+/* ---- Cards: one corner radius, a hairline edge ---- */
+#cnr-root #cnr-companion .cc-corr .card, #cnr-root #cnr-companion .cc-card, #cnr-root .cx-drawer .cx-card, #cnr-root #cnr-downloads .cx-narr-card {
+  border-radius: 12px !important; border-color: var(--sk-line) !important; box-shadow: none !important;
+}
+
+/* A question about something destructive keeps its red confirm button. */
+#cnr-root #cnr-companion .rd-askcard .ab[data-danger="1"] > button.cx-primary { background: #ff7a63 !important; color: #1a0b08 !important; }
+#cnr-root[data-tone="light"] #cnr-companion .rd-askcard .ab[data-danger="1"] > button.cx-primary { background: #c4372b !important; color: #fff !important; }
+/* Light themes: the status tags darken so they read on a light panel (the dark-theme greens and amber were under 3 : 1). */
+#cnr-root[data-tone="light"] #cnr-companion .rd-chip.is-acc { background: #d7efe0 !important; color: #1b5e37 !important; }
+#cnr-root[data-tone="light"] #cnr-companion .rd-chip.is-sug { border-color: #2f8a55 !important; color: #1f6b40 !important; }
+#cnr-root[data-tone="light"] #cnr-companion .rd-chip.is-man { border-color: #a86a00 !important; color: #8a5600 !important; }
+#cnr-root[data-tone="light"] #cnr-companion .cc-corr .tg.ac { background: #d7efe0 !important; color: #1b5e37 !important; }
+#cnr-root[data-tone="light"] #cnr-companion .cc-corr .tg.su { border-color: #2f8a55 !important; color: #1f6b40 !important; }
+
+
+}`;
 
     function openReader() {
         if (st.active) return;
@@ -11043,7 +12028,7 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
         // Mouse and pen: pick a page up by either edge, or catch one that is falling.
         let pointerCurl=null;
         st.root.addEventListener('pointerdown',e=>{
-            if(e.pointerType==='touch'||e.button!==0||!gestureAllowed()||!curlAvailable()||e.target.closest(pageControls))return;
+            if(e.pointerType==='touch'||e.button!==0||!gestureAllowed()||!curlAvailable()||readerUIPath(e,pageControls))return;
             const grip=curlGripAt(e.clientX,e.clientY), falling=curlSettle;
             if(!grip&&!falling)return;
             clearTimeout(wheelTimer);wheelTimer=0;wheelX=wheelY=0;wheelAxis=null;wheelFired=false;wheelLast=0;tailUntil=0;
@@ -11057,7 +12042,7 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
         st.root.addEventListener('pointermove',e=>{
             const p=pointerCurl;
             if(p?.id!==e.pointerId){
-                if(e.pointerType!=='touch'&&!e.buttons)curlHover(gestureAllowed()&&!e.target.closest(pageControls)?curlGripAt(e.clientX,e.clientY):null);
+                if(e.pointerType!=='touch'&&!e.buttons)curlHover(gestureAllowed()&&!readerUIPath(e,pageControls)?curlGripAt(e.clientX,e.clientY):null);
                 return;
             }
             const dx=e.clientX-p.x,dy=e.clientY-p.y;
@@ -11095,7 +12080,7 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
                     event.preventDefault();content.scrollLeft+=(Math.abs(event.deltaX)>Math.abs(event.deltaY)?event.deltaX:-event.deltaY)*(event.deltaMode===1?16:event.deltaMode===2?innerWidth:1);
                 }return;
             }
-            if(!gestureAllowed() || !cfg.wheelPageSwipe || event.altKey || hasSelection() || event.target.closest?.('button,input,select,textarea,a,[contenteditable],.cx-ui,#cnr-page-nav'))return;
+            if(!gestureAllowed() || !cfg.wheelPageSwipe || event.altKey || hasSelection() || readerUIPath(event,'button,input,select,textarea,a,[contenteditable],.cx-ui,#cnr-page-nav'))return;
             event.preventDefault();
             const now=performance.now(), scale=event.deltaMode===1?16:event.deltaMode===2?innerWidth:1;
             const dx=event.deltaX*scale,dy=event.deltaY*scale, mag=Math.max(Math.abs(dx),Math.abs(dy));
@@ -11268,17 +12253,17 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
         ['comicView','Comic: only the picture, on / off',['v'],'漫畫：只顯示圖片'],         ['comicFollow','Comic: follow the text / back to my reading',['shift+f'],'漫畫：跟隨文字／回到閱讀位置'], ['comicPrev','Comic: previous comic chapter',['shift+<'],'漫畫：上一個漫畫章節'],
         ['comicNext','Comic: next comic chapter',['shift+>'],'漫畫：下一個漫畫章節'], ['comicMode','Comic: beside / inline',['shift+m'],'漫畫：並排／嵌入'], ['comicReload','Comic: reload the comic strip and its pictures',['shift+x'],'漫畫：重新載入漫畫與圖片'], ['comicLink','Comic: link this passage to the picture shown',['y'],'漫畫：把此段連結到目前圖片'],
         ['sizeDown','Smaller text',['-'],'縮小文字'], ['sizeUp','Larger text',['='],'放大文字'],
+        ['listenOnly','Listen without text, on / off',['q'],'只聽不看'], ['comfort','Comfort reading, on / off',['shift+e'],'舒適閱讀'],
         ['command','Find an action',[';'],'尋找功能'], ['help','Shortcuts and gestures',['shift+?','?'],'快捷鍵說明'],
-        ['toc','Contents',['c'],'目錄'], ['bookmark','Bookmark this spot',['b'],'加入書籤'], ['bookmarks','Bookmarks',['shift+b'],'書籤列表'],
-        ['annotations','Highlights and notes',['n'],'標記與批註'], ['fullscreen','Full screen',['f'],'全螢幕'],
+        // Contents, bookmarks, notes and full screen are defined once, above (a second copy listed them twice in Find an action).
         ['close','Close panel / reader',['escape'],'關閉面板／閱讀器']
     ];
     // The same groups are used by the Keyboard settings and the help dialog.
     const shortcutGroups = [
-        ['Narration', '朗讀', ['play','previous','next','replay','slower','faster','speedMenu','mute','listening','sleep','autoscroll','returnPlayback']],
+        ['Narration', '朗讀', ['play','previous','next','replay','slower','faster','speedMenu','mute','listening','sleep','autoscroll','returnPlayback','listenOnly']],
         ['Text-to-speech or Bilibili audio', '語音朗讀或 Bilibili 音訊', ['audioSource','audioNavigator','anchor']],
         ['Moving through the book', '瀏覽書籍', ['chapterPrevious','chapterNext','pagePrevious','pageNext','toc','find','bookmark','bookmarks','annotations','history']],
-        ['Display', '顯示', ['settings','display','orientation','pagination','sizeDown','sizeUp','clock','controls','expand','fullscreen','theme']],
+        ['Display', '顯示', ['settings','display','orientation','pagination','sizeDown','sizeUp','clock','controls','expand','fullscreen','theme','comfort']],
         ['Comic pictures', '漫畫配圖', ['companion','companionPics','textLayout','comicView','comicFollow','comicPrev','comicNext','comicMode','comicLink','comicReload']],
         ['Offline', '離線', ['downloads','activity']],
         ['Anywhere', '任何時候', ['command','help','close']]
@@ -11344,6 +12329,12 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
 
     // Closes the topmost open layer. With nothing open, closes the reader.
     function closeTopLayer() {
+        // The comic panel's History screen closes first (it covers the panel).
+        if (typeof comp !== 'undefined' && comp.histOpen && typeof compHistClose === 'function') return void compHistClose();
+        if (st.listenOnly) return void listenOnlySet(false);
+        // Then a question card (Esc is Cancel), then the More sheet, in the order they lie on top of each other.
+        if (typeof comp !== 'undefined' && comp.ask && comp.box?.querySelector('#cc-askno')?.getClientRects().length) return void comp.box.querySelector('#cc-askno').click();
+        if (typeof comp !== 'undefined' && comp.box?.querySelector('#cc-more')?.open && comp.closeMore) return void comp.closeMore();
         const root = st.root;
         if (curlActiveDrag()) return finishDrag(false);
         const modal = root.querySelector('#cx-command,#cx-help');
@@ -11356,6 +12347,9 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
             const panel = root.querySelector(id + '.open');
             if (panel) return panel.classList.remove('open');
         }
+        // Any other open drawer (Downloads, Activity …) closes before Esc offers to close the reader.
+        const drawerOpen = [...root.querySelectorAll('.cx-drawer.open')].filter(d => d.id !== 'cnr-bili-panel').pop();
+        if (drawerOpen) return drawerOpen.classList.remove('open');
         if (auto.on) return stopAutoScroll();
         if (Date.now() - ui.exitArmed > 3000) {
             ui.exitArmed = Date.now();
@@ -11388,6 +12382,8 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
             comicView: () => comicKey('view'), comicFollow: () => comicKey('follow'),
             comicPrev: () => comicKey('prev'), comicNext: () => comicKey('next'), comicMode: () => comicKey('mode'), comicLink: () => comicKey('link'), comicReload: () => compReload(),
             activity: actOpen,
+            listenOnly: () => listenOnlySet(!st.listenOnly),
+            comfort: () => comfortSet(!comfortOn()),
             orientation: () => switchOrientation(cfg.orientation === 'vertical' ? 'horizontal' : 'vertical'),
             pagination: () => switchNavigation(cfg.navigation === 'paginated' ? 'continuous' : 'paginated'),
             slower: () => { setSpeed(Number(cfg.speed) - 0.1); setStatus(nt('Speed ', '速度 ') + formatSpeed()); },
@@ -11479,6 +12475,9 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
         const target = event.target instanceof Element ? event.target : null;
         // Controls that consume keys themselves.
         if (target?.closest('[data-cx-keys]')) return;
+        // Graphs and pictures in the comic panel move with the arrow and page keys while they have focus: those keys are theirs,
+        // never a page turn or a sentence step in the book behind (round 17). Other keys (k, i, …) still reach the reader.
+        if (target?.closest('[data-cx-nav-keys]') && /^(Arrow|Page|Home$|End$| $|Enter$|[-+=0]$)/.test(event.key)) return;
         if (target?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"])')) {
             // Escape still closes the panel that holds the field.
             if (event.key !== 'Escape') return;
@@ -13300,7 +14299,8 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
         seg.className = "cx-seg cx-downloads-tabs";
         seg.setAttribute("role", "group");
         const tabs = [["book", nt("This book", "本書"), "book"], ["audio", nt("Audio", "音訊"), "headphones"], ["comic", nt("Comic", "漫畫"), "image"], ["library", nt("Library", "已存"), "bookmarks"], ["activity", nt("Activity", "狀態"), "clockface"]];
-        for (const [id, label, name] of tabs) {
+        // The offline app has no comic pictures (they need the website and the computer's launcher), so no Comic tab there.
+        for (const [id, label, name] of tabs.filter(t => !(t[0] === "comic" && window.__cnrStandalone))) {
             const b = button(seg, "", () => downloadsOpen(id));
             b.dataset.tab = id;
             b.insertAdjacentHTML("beforeend", icon(name));
@@ -13426,7 +14426,7 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
             if (audio) line(nt("Audio", "音訊"), nt(`${plural(audio, "Bilibili part")} downloading or waiting`, `${audio} 個 Bilibili 分P下載中或等待中`), [nt("Open Audio", "開啟音訊"), () => downloadsOpen("audio")]);
         }
 
-        textButton(dlbBox(out, "div", "cx-chips"), nt("Everything running, and a log: open Activity", "所有進行中的工作與紀錄：開啟「活動」"), () => actOpen(), "chip");
+        textButton(dlbBox(out, "div", "cx-chips cx-dl-actlink"), nt("Everything running, and a log: open Activity", "所有進行中的工作與紀錄：開啟「活動」"), () => actOpen(), "chip");
 
         // The offline app (or, inside the app, the library folder)
         out.append(inboxCard());
@@ -13669,7 +14669,8 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
         try {
             const rows = await appIndex(id);
             const numbers = rows.map(r => r.n);
-            appPack.saved = { count: new Set(rows.map(r => chapterPart(r.title).base)).size, bytes: rows.reduce((n, r) => n + (r.size || 0), 0), min: numbers.length ? Math.min(...numbers) : 0, max: numbers.length ? Math.max(...numbers) : 0 };
+            // A chapter is counted once whatever its title (two chapters may share one); its later pages "(2/2)" are not chapters of their own.
+            appPack.saved = { count: rows.filter(r => chapterPart(r.title).part <= 1).length, bytes: rows.reduce((n, r) => n + (r.size || 0), 0), min: numbers.length ? Math.min(...numbers) : 0, max: numbers.length ? Math.max(...numbers) : 0 };
             appPack.have = new Set(rows.map(r => r.url));
         } catch { appPack.saved = { count: 0, bytes: 0, min: 0, max: 0 }; appPack.have = new Set(); }
         appPack.loaded = id;
@@ -14127,7 +15128,7 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
         target.classList.add("cnr-granular", "cnr-speaking");
         paintedElement = target;
         target.replaceChildren(document.createTextNode(item.text.slice(0, a)), mark, document.createTextNode(item.text.slice(b)));
-        if (cfg.navigation === "paginated" && cfg.autoPageTurn && st.playing) followPageCharacter(target, a, b - a);
+        if (cfg.navigation === "paginated" && cfg.autoPageTurn && st.playing && !ui.detached) followPageCharacter(target, a, b - a);
     }
 
 
@@ -14144,7 +15145,7 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
     // plays with no server at all. A sentence with no saved clip goes to the server if one can be reached, and to
     // the browser's own voice otherwise.
 
-    const narr = { db: null, up: null, upAt: 0, job: null, found: {} };
+    const narr = { db: null, up: null, upAt: 0, job: null, found: {}, legacyOf: new Map() };
     const NARR_DB = "cnr-narration-v1";
 
     function narrOpen() {
@@ -14167,25 +15168,37 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
 
     // The same sentence in either script is one clip: the key is the simplified form.
     function narrCanon(text) { try { return convertScript(String(text), "simplified"); } catch { return String(text); } }
-    const narrKey = (text, voice = cfg.voice) => voice + "\n" + narrCanon(cleanTTSText(text));
+    // The key is the spoken text. Clips saved before 3.30.40 were keyed by the old cleaner's text: where a sentence's spoken
+    // text changed (numbers, ellipses, brackets), its old clip still counts as saved and still plays when a fresh one
+    // cannot be made (offline, no server); with a server the sentence is spoken afresh with the new text.
+    const narrKeyLegacy = (text, voice = cfg.voice) => voice + "\n" + narrCanon(cleanTTSTextLegacy(text));
+    const narrKey = (text, voice = cfg.voice) => {
+        const key = voice + "\n" + narrCanon(cleanTTSText(text)), old = narrKeyLegacy(text, voice);
+        if (old !== key) { narr.legacyOf.set(key, old); if (narr.legacyOf.size > 5000) narr.legacyOf.delete(narr.legacyOf.keys().next().value); }
+        return key;
+    };
 
     // Playback must never wait on storage: if it does not answer quickly, the sentence goes to the server.
     const narrLimit = (promise, ms = 2000) => Promise.race([promise, new Promise((_, no) => setTimeout(() => no(new Error("Storage did not answer")), ms))]);
     // Saved clips are an extra: if storage is slow or blocked, give up on it for a minute so live voices never wait.
-    async function narrGet(text) {
+    async function narrGet(text, legacy = false) {
         if (narr.skipUntil > Date.now()) return null;
         try {
+            const key = narrKey(text), old = narrKeyLegacy(text);
+            if (legacy && old === key) return null;
             const db = await narrLimit(narrOpen(), 600);
-            const row = await narrLimit(narrReq(db.transaction("clips").objectStore("clips").get(narrKey(text))), 600);
-            if (!row) return null;
+            const row = await narrLimit(narrReq(db.transaction("clips").objectStore("clips").get(legacy ? old : key)), 600);
+            if (!row || !row.bytes || row.bytes.byteLength < 64) return null;
             const blob = new Blob([row.bytes], { type: row.mime || "audio/mpeg" });
             alignedBoundaries.set(blob, row.boundaries || []);
+            if (legacy) speechLegacyBlobs.add(blob);
+            narrTrace({ kind: legacy ? "saved-legacy" : "saved", text, bytes: row.bytes.byteLength });
             return blob;
         } catch { narr.skipUntil = Date.now() + 60000; narr.db = null; return null; }
     }
     async function narrHas(keys) {
         const db = await narrOpen(), store = db.transaction("clips").objectStore("clips"), found = new Set();
-        await Promise.all(keys.map(async key => { if (await narrReq(store.count(key))) found.add(key); }));
+        await Promise.all(keys.map(async key => { const old = narr.legacyOf.get(key); if (await narrReq(store.count(key)) || (old && await narrReq(store.count(old)))) found.add(key); }));
         return found;
     }
     async function narrPut(text, clip) {
@@ -14308,6 +15321,45 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
         setStatus(kind === "saved" ? nt("Playing saved narration", "正在播放已儲存的朗讀") : nt("Playing live narration", "正在播放即時朗讀"));
     }
 
+    // ----- Edge failing in Automatic: switch to the browser voice and stay there -----
+    // Each sentence gets edgeTries() attempts at the Edge voice. When the last one fails (or Edge playback stalls or errors),
+    // Automatic switches to the browser voice for the rest of the session instead of asking Edge again for every sentence.
+    // Saved narration still plays where a sentence is saved (it needs no server). "Try Edge again" (in the notice and in
+    // Settings › Listening) or choosing another engine undoes the switch; a reload starts with Edge again.
+    function edgeTries() { return Math.max(1, Math.min(10, Math.round(Number(cfg.edgeAttempts) || 5))); }
+    function edgeIsOff() { return cfg.ttsEngine === "auto" && !!st.edgeOff; }
+    function edgeGiveUp(reason) {
+        if (cfg.ttsEngine !== "auto" || st.edgeOff) return;
+        st.edgeOff = true;
+        narrTrace({ kind: "fallback", reason: String(reason || "").slice(0, 80) });
+        try { offerAction(nt("Edge voice failed" + (reason ? " (" + String(reason).slice(0, 80) + ")" : "") + ". The browser voice reads from now on.", "Edge 語音失敗" + (reason ? "（" + String(reason).slice(0, 80) + "）" : "") + "。之後改用瀏覽器語音朗讀。"), nt("Try Edge again", "重試 Edge"), edgeRetry); } catch { /* fine */ }
+        try { syncSettingsControls(); syncChrome(); } catch { /* fine */ }
+    }
+    function edgeRetry() {
+        st.edgeOff = false;
+        narrTrace({ kind: "edge-again" });
+        try { syncSettingsControls(); syncChrome(); } catch { /* fine */ }
+        setStatus(nt("Trying the Edge voice again", "重新嘗試 Edge 語音"));
+        if (st.playing && !st.paused) restartVoice();
+    }
+
+    // ----- Audio that stops before its own word timings end is cut off: treated as a failed clip, not as the sentence -----
+    try {
+        st.audio.addEventListener("loadedmetadata", () => {
+            const blob = st.lastAudio?.blob, bounds = blob ? alignedBoundaries.get(blob) : null, d = st.audio.duration;
+            if (!bounds?.length || !Number.isFinite(d)) return;
+            const end = Math.max(...bounds.map(b => Number(b.end) || 0));
+            if (end > d + 0.35) {
+                narrTrace({ kind: "truncated", text: st.queue[st.index]?.text, audio: Math.round(d * 1000), words: Math.round(end * 1000) });
+                st.lastAudio = null;
+                // One fresh request for the same sentence first; only a second cut-off clip is a failure.
+                const at = st.index + "|" + (st.queue[st.index]?.text || "");
+                if (st.truncatedAt !== at) { st.truncatedAt = at; try { invalidatePrefetch(); } catch { /* fine */ } jumpTo(st.index); return; }
+                st.audio.dispatchEvent(new Event("error"));
+            }
+        });
+    } catch { /* fine */ }
+
     // ----- Playback: saved clip first, then the server, then the browser voice (the reader falls back by itself) -----
     if (window.__cnrStandalone) {
         requestAudio = function (text) {
@@ -14315,6 +15367,8 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
             const promise = (async () => {
                 const saved = await narrGet(text);
                 if (saved) { narrNote("saved"); return { response: saved }; }
+                if (edgeIsOff() || !(await narrServerUp())) { const old = await narrGet(text, true); if (old) { narrNote("saved"); return { response: old }; } }
+                if (edgeIsOff()) throw Object.assign(new Error(nt("Edge is off for now", "Edge 暫時停用")), { noRetry: true });
                 if (!(await narrServerUp())) throw Object.assign(new Error(nt("This sentence is not saved and the voice server is not running", "此句未儲存，語音伺服器也未啟動")), { noRetry: true });
                 narrNote("live");
                 const clip = await narrSynthesize(text, control.signal);
@@ -14329,12 +15383,17 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
         requestAudio = function (text) {
             if (cfg.ttsEngine === "melo") return live(text);
             let inner = null, aborted = false;
-            const promise = narrGet(text).catch(() => null).then(saved => {
+            const promise = narrGet(text).catch(() => null).then(async saved => {
                 if (saved) { narrNote("saved"); return { response: saved }; }
                 if (aborted) throw new Error("Cancelled");
+                if (edgeIsOff()) { const old = await narrGet(text, true); if (old) { narrNote("saved"); return { response: old }; } throw Object.assign(new Error(nt("Edge is off for now", "Edge 暫時停用")), { noRetry: true }); }
                 narrNote("live");
+                const t0 = Date.now();
                 inner = live(text);
-                return inner.promise.catch(error => {
+                return inner.promise.then(r => { narrTrace({ kind: "live", text, spoken: cleanTTSText(text), ms: Date.now() - t0, bytes: r?.response?.size }); return r; }, async error => {
+                    narrTrace({ kind: "live-failed", text, ms: Date.now() - t0, reason: String(error?.message || error).slice(0, 80) });
+                    const old = aborted ? null : await narrGet(text, true);
+                    if (old) { narrNote("saved"); return { response: old }; }
                     if (!aborted && !narr.warned) { narr.warned = true; setTimeout(() => { narr.warned = false; }, 20000); setStatus(nt("Voice server not reachable. Chapters saved on this device still play from the saved narration.", "無法連線語音伺服器。已儲存在此裝置的章節仍會以已儲存的朗讀播放。")); }
                     throw error;
                 });
@@ -14475,7 +15534,7 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
         for (const paragraph of paragraphs) {
             for (const piece of groupText(convertScript(filterReaderText(paragraph)))) {
                 const text = String(piece).trim();
-                if (!text || isEllipsisOnly(text) || !cleanTTSText(text)) continue;
+                if (!text || isEllipsisOnly(text) || !speechSpeakable(text)) continue;
                 const key = narrKey(text);
                 if (!seen.has(key)) { seen.add(key); out.push(text); }
             }
@@ -15002,6 +16061,7 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
         chapters.forEach((c, i) => {
             const row = el("label");
             row.className = "cx-narr-row";
+            row.dataset.id = c.id;
             const input = document.createElement("input");
             input.type = "checkbox";
             input.addEventListener("change", () => { input.checked ? dlb.sel.add(c.id) : dlb.sel.delete(c.id); refresh(); });
@@ -15720,14 +16780,16 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
         }, 390);
     }
     // In "only the picture" the small pill hides itself like the reader's own bar, and comes back when you move, touch or scroll.
+    // The close button at the top goes and comes back with the pill: both or neither.
     function compPillWake() {
         const pill = comp.box?.querySelector("#cc-focuspill");
         if (!pill) return;
+        const x = comp.box.querySelector("#cc-focusclose"), both = [pill, x].filter(Boolean);
         clearTimeout(comp.pillTimer);
-        pill.classList.remove("cc-idle");
+        for (const e of both) e.classList.remove("cc-idle");
         comp.pillAt = Date.now();
         if (!comp.focus) return;
-        comp.pillTimer = setTimeout(() => { if (pill.matches(":hover") || pill.contains(document.activeElement)) compPillWake(); else pill.classList.add("cc-idle"); }, 2600);
+        comp.pillTimer = setTimeout(() => { if (both.some(e => e.matches(":hover") || e.contains(document.activeElement))) compPillWake(); else for (const e of both) e.classList.add("cc-idle"); }, 2600);
     }
     // Keys for the comic panel (see the shortcut list).
     function comicKey(action) {
@@ -16209,8 +17271,8 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
         const before = compLinks().length, end = compHistBegin("");
         compSetLinks(compLinks().filter(l => !(l.auto && l.chapter === comp.chapter)));
         const n = before - compLinks().length;
-        compNote(nt("Removed " + n + " automatic links. Your own links stay.", "已移除 " + n + " 個自動連結，你自己的連結保留。"));
-        end(nt("Cleared " + n + " automatic links", "已清除 " + n + " 個自動連結"));
+        compNote(nt("Removed " + n + (n === 1 ? " automatic link" : " automatic links") + ". Your own links stay.", "已移除 " + n + " 個自動連結，你自己的連結保留。"));
+        end(nt("Cleared " + n + (n === 1 ? " automatic link" : " automatic links"), "已清除 " + n + " 個自動連結"));
     }
 
     // ---------- The panel ----------
@@ -16318,6 +17380,7 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
         rdPageLabel(); rdIconsSync();
         comp.rdMoreSync?.();
         rdLinksRender();
+        rdHistRender();
         compEditRender();
         rdEmptyRender();
         const pos = compPosition();
@@ -16370,6 +17433,7 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
             ab.querySelector(".rd-aq").textContent = k.small || ""; ab.querySelector(".rd-aq").hidden = !k.small;
             ab.querySelector(".rd-ab").textContent = k.big || ""; ab.querySelector(".rd-ab").hidden = !k.big;
             ab.querySelector("p").textContent = k.body || ""; ab.querySelector("p").hidden = !k.body;
+            { const chk = ab.querySelector(".rd-acheck"); if (chk) { chk.hidden = !k.check; if (k.check) { chk.querySelector("span").textContent = k.check.label; chk.querySelector("input").checked = !!k.check.value; } } }
             const setBtn = (btn, label, sub) => { btn.replaceChildren(Object.assign(el("b"), { textContent: label })); if (sub) btn.append(Object.assign(el("small"), { textContent: sub })); };
             setBtn(ok, k.okLabel, k.okSub); alt.hidden = !k.alt; if (k.alt) setBtn(alt, k.alt.label, k.alt.sub);
             { const bar = ab.querySelector(".ab"); bar.dataset.alt = k.alt ? "1" : ""; bar.dataset.danger = k.danger ? "1" : ""; } }
@@ -16406,7 +17470,7 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
                 : !("have" in r) ? { text: nt("Reader: " + compEngineName(r.available) + " (update reader_launcher.py)", "讀取器：" + compEngineName(r.available) + "（請更新 reader_launcher.py）"), kind: "warn" }
                 : r.have ? { text: nt("Text read with " + compEngineName(r.have), "文字已由 " + compEngineName(r.have) + " 讀取"), kind: "ok", title: nt("Reader installed: ", "已安裝：") + compEngineName(r.available) }
                 : { text: nt("Text not read yet · " + compEngineName(r.available) + " installed", "文字尚未讀取 · 已安裝 " + compEngineName(r.available)), kind: "warn" },
-            { text: nt(c.auto + " automatic links", "自動連結 " + c.auto), kind: c.auto ? "accent" : "" },
+            { text: nt(c.auto + (c.auto === 1 ? " automatic link" : " automatic links"), "自動連結 " + c.auto), kind: c.auto ? "accent" : "" },
             { text: nt(c.mine + " yours", "你的 " + c.mine), kind: c.mine ? "ok" : "dim" },
             ...(compFailedChapters(comp.set).length ? [{ text: nt(compFailedChapters(comp.set).length + " failed", "失敗 " + compFailedChapters(comp.set).length), kind: "warn", title: nt("Comic chapters whose last attempt failed", "最近一次嘗試失敗的漫畫章節") }] : []),
             ...(compReviewCount(comp.set) ? [{ text: nt(compReviewCount(comp.set) + " to review", "待檢視 " + compReviewCount(comp.set)), kind: "warn", title: nt("Placements whose link or scene is gone. They stay until you decide.", "連結或場景已消失的放置，會保留到你決定。") }] : []),
@@ -16739,8 +17803,9 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
             more.classList.add("cc-closing");
             setTimeout(() => { more.open = false; more.classList.remove("cc-closing"); }, 170);
         };
-        more.addEventListener("click", event => { const b = event.target.closest(".cx-btn"); if (b && !b.dataset.armed && b.id !== "cc-rm" && b.id !== "cc-inline-switch") setTimeout(closeMore, 0); }); // a button waiting for its second press keeps the sheet open
+        more.addEventListener("click", event => { const b = event.target.closest(".cx-btn"); if (b && !b.dataset.armed && b.id !== "cc-rm" && b.id !== "cc-rd-place" && b.id !== "cc-inline-switch") setTimeout(closeMore, 0); }); // a button waiting for its second press keeps the sheet open
         { const top2 = el("div"); top2.className = "cc-sheet-top"; top2.append(el("b", nt("More actions", "更多操作")), textButton(el("div"), nt("Close", "關閉"), closeMore, "chip")); more.insertBefore(top2, more.children[1]); }
+        comp.closeMore = closeMore;
         rdMoreBuild(more, { close: closeMore, setMode: compSetMode, find: () => compSuggest(false), btnFree, btnGo, btnLinks, btnAuto, btnKeep, btnReread, btnClearPics, btnClearAcc, btnClearMine, btnClear, btnUnpin, history: more.querySelector("#cc-history"), btnFocus });
         const moreBtn = textButton(el("div"), "\u22EF", () => { if (more.open) closeMore(); else more.open = true; }, "chip");
         moreBtn.id = "cc-morebtn"; moreBtn.title = nt("More actions", "更多操作"); moreBtn.setAttribute("aria-label", moreBtn.title); moreBtn.setAttribute("aria-haspopup", "true");
@@ -16782,7 +17847,9 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
           const ab = el("div"); ab.className = "ab";
           const done = which => () => { const a = comp.ask; comp.ask = null; compRender(); if (typeof compCorrDirty === "function") compCorrDirty(); which === "ok" ? a?.run() : which === "alt" ? a?.alt?.run() : 0; };
           ab.append(text(nt("Cancel", "取消"), "cc-askno", "", done("no")), text("", "cc-askok", "", done("ok"), "primary"), text("", "cc-askalt", "", done("alt")));
-          askBox.append(ah, Object.assign(el("p"), { className: "as" }), ab); }
+          const chk = el("label"); chk.className = "rd-acheck"; chk.hidden = true; const ci = el("input"); ci.type = "checkbox"; ci.id = "cc-askcheck"; chk.append(ci, el("span"));
+          ci.addEventListener("change", () => { const a = comp.ask; if (a?.check) { a.check.value = ci.checked; a.onCheck?.(ci.checked); } });
+          askBox.append(ah, Object.assign(el("p"), { className: "as" }), chk, ab); }
         matchCard.append(batchBox);
         matchCard.append(row(text(nt("Redo links for this pair", "重新找這一組的連結"), "cc-redopair", nt("Matches the open comic chapter against the book chapter you are reading, and nothing else.", "只將目前的漫畫章節與你正在閱讀的小說章節重新比對。"), () => { const u = compNovelFocus()?.url; if (u && comp.chapter) compMatchPair(comp.chapter, u); })));
         sliderControl(matchCard, nt("Comic chapters matched ahead", "預先比對的漫畫章節數"), "companionMatchAhead", 0, 10, 1, "", { apply: false });
@@ -16837,7 +17904,19 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
         focusClose.id = "cc-focusclose";
         box.append(pill, focusClose);
         for (const type of ["pointermove", "pointerdown", "touchstart", "wheel"]) box.addEventListener(type, () => { if (comp.focus && (Date.now() - (comp.pillAt || 0) > 250 || pill.classList.contains("cc-idle"))) compPillWake(); }, { passive: true });
-        if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => box.style.setProperty("--cc-foot-h", (foot.offsetHeight || 0) + "px")).observe(foot);
+        // --cc-foot-h is the height of everything docked at the bottom: the bar and, while it shows, the Undo notice above it.
+        // Whatever floats above the bottom (the find bar, "Back to my reading", the question card) rises with it.
+        const stackSync = () => {
+            const t = box.querySelector(":scope > #cc-toast");
+            if (t) t.classList.toggle("is-last", !foot.offsetHeight);
+            const docked = t && getComputedStyle(t).position !== "absolute" ? t.offsetHeight + 8 + (foot.offsetHeight ? 0 : parseFloat(getComputedStyle(t).marginBottom) || 0) : 0;
+            box.style.setProperty("--cc-foot-h", ((foot.offsetHeight || 0) + docked) + "px");
+            // The reader's own messages keep above everything docked at the panel's bottom on phones (bar, notice, full-screen pill).
+            const b = box.getBoundingClientRect().bottom, tops = [foot, t, box.querySelector(":scope > #cc-focuspill")].filter(e => e && e.getClientRects().length).map(e => e.getBoundingClientRect().top);
+            st.root.style.setProperty("--cc-stack-h", Math.max(0, Math.round(tops.length ? b - Math.min(...tops) : 0)) + "px");
+        };
+        comp.stackSync = stackSync;
+        if (typeof ResizeObserver !== "undefined") { comp.stackRO = new ResizeObserver(stackSync); comp.stackRO.observe(foot); }
         // The search bar sits above the chapter strip; the "Back to my reading" pill rises above it instead of covering it.
         if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => box.style.setProperty("--cc-search-h", searchbar.hidden ? "0px" : (searchbar.offsetHeight + 8) + "px")).observe(searchbar);
         st.root.append(box);
@@ -16887,8 +17966,10 @@ html #cnr-root :is(.cnr-nav-tabs button.selected, .cx-downloads-tabs button[aria
                 try { actLog("comic", nt("Using " + fuller + " (" + n1 + " chapters) instead of " + was + " (" + n0 + ")", "改用 " + fuller + "（" + n1 + " 章），而不是 " + was + "（" + n0 + " 章）"), "warn", "comic.set.twin", { from: was, to: fuller, had: n0, has: n1 }); } catch { /* fine */ }
             }
             const first = compChapters().find(c => c.key === saved.chapter) || compChapters()[0];
+            const picked = comp.picked;
             await compOpenChapter(first?.key || "");
-            compFollow(true);
+            // A chapter you chose while the panel was still opening stays: the first follow does not take it back.
+            if (comp.picked === picked) compFollow(true);
         };
         // The launcher can be slow to answer right after the panel is opened again; the panel tries again by itself rather than sitting empty.
         comp.ready = (async () => {
@@ -17127,7 +18208,7 @@ html.cnr-comp #cc-waitpill { left: calc((100vw - var(--cnr-comp-w, 0px)) / 2); m
 html.cnr-comp #cnr-root #cnr-status { left: calc((100vw - var(--cnr-comp-w, 0px)) / 2); max-width: min(560px, calc(100vw - var(--cnr-comp-w, 0px) - 32px)); }
 html.cnr-comp.cnr-comp-left #cnr-root #cnr-status { left: calc(var(--cnr-comp-w) + (100vw - var(--cnr-comp-w)) / 2); }
 html:has(#cc-waitpill) #cnr-root #cnr-status { top: calc(max(12px, env(safe-area-inset-top)) + 44px); }
-@media (max-width: 760px) { html.cnr-comp #cnr-root #cnr-status { left: 50%; max-width: calc(100vw - 32px); top: auto; bottom: max(24px, env(safe-area-inset-bottom)); } }
+@media (max-width: 760px) { html.cnr-comp #cnr-root #cnr-status { left: 50%; max-width: calc(100vw - 32px); top: auto; bottom: max(calc(var(--cc-stack-h, 0px) + 12px), 24px, env(safe-area-inset-bottom)); } }
 #cnr-root #cnr-companion #cc-overview { flex: 1; min-height: 0; overflow-y: auto; margin-inline: -16px; padding: 4px 16px 0; display: flex; flex-direction: column; gap: 12px; --dl-text: #d9a441; --dl-empty: color-mix(in srgb, var(--fg) 12%, transparent); scrollbar-width: thin; }
 #cnr-root #cnr-companion .cc-ov-card { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 12px; background: var(--cx-panel-dense); }
 #cnr-root .cc-ov-dl { --dl-c: #b48cf0; }
@@ -17311,7 +18392,7 @@ html[data-cc-arrive="none"] #cnr-root #cnr-content .cc-fig.cc-pre { opacity: 1; 
 #cnr-root #cnr-activity .cx-act-chips { display: flex; flex-wrap: wrap; gap: 6px; flex: none; }
 #cnr-root #cnr-activity .cx-act-top .cx-act-chips { flex: 1; }
 #cnr-root #cnr-activity button.cx-act-chip { height: auto; min-height: 0; line-height: 1.5; cursor: pointer; }
-#cnr-root #cnr-activity .cx-act-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 12px; background: var(--cx-panel-dense); color: var(--cx-ink-2); border: 0; }
+#cnr-root #cnr-activity .cx-act-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 12px; background: color-mix(in srgb, var(--cx-ink, #fff) 8%, transparent); color: var(--cx-ink-2); border: 0; }
 #cnr-root #cnr-activity .cx-act-chip.is-live { color: var(--cx-ink); } #cnr-root #cnr-activity .cx-act-chip.is-live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: #5fcf91; }
 #cnr-root #cnr-activity .cx-act-chip.is-warn { color: #f2b35c; } #cnr-root #cnr-activity .cx-act-chip.is-error { color: #ff8a80; }
 #cnr-root #cnr-activity .cx-act-chip.is-on { box-shadow: inset 0 0 0 1px var(--cx-accent); color: var(--cx-ink); }
@@ -17756,7 +18837,6 @@ html.cnr-comp-left #cnr-root #cnr-companion.cc-leave { animation-name: cc-in-lef
 /* No comic: the page of its own, without tabs. */
 #cnr-root #cnr-companion[data-nocomic="1"] .cc-tabs.cnr-tabs { display: none; }
 #cnr-root #cnr-companion[data-nocomic="1"] .cc-titlecol .cc-title { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; overflow: hidden; }
-#cnr-root #cnr-companion[data-nocomic="1"] .cc-titlecol::before { content: "Comic"; font: 700 17px/1.3 var(--cx-ui-font); }
 #cnr-root #cnr-companion[data-nocomic="1"] #cc-search-btn { display: none; }
 #cnr-root #cnr-companion #cc-empty h3 { font: 700 22px/1.25 var(--cx-ui-font); }
 #cnr-root #cnr-companion #cc-empty-lib, #cnr-root #cnr-companion #cc-empty-sender { display: flex; flex-direction: column; gap: 8px; align-items: stretch; padding: 14px 16px; border-radius: 14px; border: 1px solid var(--cx-line); background: var(--cx-card); margin-top: 0; }
@@ -18169,7 +19249,9 @@ html.cnr-comp-left #cnr-root #cnr-companion.cc-leave { animation-name: cc-in-lef
     function compAddOff(list, set) {
         if (!list.length) return;
         const all = compOffAll();
-        all[navBook] = { ...(all[navBook] || {}), [set]: compOff(set).concat(list.map(p => ({ chapter: p.chapter, y0: p.y0, y1: p.y1 }))) };
+        // The book side (where it was removed from) is kept too, so a book-chapter or pair target can find its own removals.
+        const at = Date.now();
+        all[navBook] = { ...(all[navBook] || {}), [set]: compOff(set).concat(list.map(p => ({ chapter: p.chapter, y0: p.y0, y1: p.y1, ...(p.url ? { url: p.url, line: p.line } : {}), at }))) };
         GM_setValue(PICS_OFF_KEY, JSON.stringify(all));
     }
     function compRemovePlaced(p, set = comp.set) {
@@ -18231,33 +19313,12 @@ html.cnr-comp-left #cnr-root #cnr-companion.cc-leave { animation-name: cc-in-lef
         end(nt("Removed " + gone.length + " of my placements", "已移除我的 " + gone.length + " 個放置"));
         return true;
     }
-    // Back to the suggestions: the pictures of this chapter (or of the whole comic) are removed, the ones you removed are forgotten,
-    // and suggestions are made again from the links. Your own links stay. The same action is pressed twice to confirm.
+    // Reset to default for the comic chapter shown, a book chapter, or the whole comic (the pre-redesign "Reset pictures"),
+    // now through the shared recovery engine and its question. Kept for the callers that still name it.
     function compResetPics(all, say, url) {
-        say = say || compNote;
-        const key = all ? "all" : url ? "book:" + url : "chapter", set = comp.set;
-        if (!set) return;
-        if (comp.resetArm !== key || Date.now() - (comp.resetAt || 0) > 6000) {
-            comp.resetArm = key; comp.resetAt = Date.now();
-            say(all ? nt("This puts every picture of this comic back to the suggested places, and forgets the ones you moved or removed. Your links stay. Press the button again to confirm.", "這會將本漫畫所有圖片還原為建議位置，並忘記你移動或移除過的圖片（連結保留）。請再按一次按鈕確認。")
-                : nt("This puts this book chapter's pictures back to the suggested places, and forgets the ones you moved or removed. Your links stay. Press the button again to confirm.", "這會將本章圖片還原為建議位置，並忘記你移動或移除過的圖片（連結保留）。請再按一次按鈕確認。"));
-            return false;
-        }
-        comp.resetArm = "";
-        const endHist = compHistBegin("");
-        const scope = p => all || (url ? p.url === url : p.chapter === comp.chapter), inScope = p => scope(p) && !compIsMine(p); // placements you made by hand are kept
-        const mineKept = compPlaced(set).filter(p => scope(p) && compIsMine(p)).length;
-        const had = compPlaced(set).filter(inScope).length;
-        compSetPlaced(compPlaced(set).filter(p => !inScope(p)), set);
-        const off = compOffAll();
-        if (off[navBook]?.[set]) { off[navBook][set] = off[navBook][set].filter(o => !scope(o)); GM_setValue(PICS_OFF_KEY, JSON.stringify(off)); }
-        compFillSig = "";
-        let made = 0;
-        try { made = compFillFromLinks(set); } catch { /* scenes are not cut yet */ }
-        compPicsRender(true);
-        say(nt("Back to the suggestions: " + made + " pictures suggested (" + had + " were placed before)" + (mineKept ? ". Your " + mineKept + " by hand stay." : "."), "已還原為建議：建議了 " + made + " 張圖片（原有 " + had + " 張）" + (mineKept ? "。你手動放置的 " + mineKept + " 個保留。" : "。")));
-        setStatus(nt("Pictures reset to the suggestions", "圖片已還原為建議位置"));
-        endHist(nt("Reset " + had + " placements", "已還原 " + had + " 個放置"));
+        if (!comp.set) return;
+        const target = compRecTarget(all ? { all: true } : url ? { books: [url] } : { comics: [comp.chapter] });
+        compRecAsk(compRecPlan("resetDefault", target));
         return true;
     }
     function compShow(p) {
@@ -18735,22 +19796,19 @@ html.cnr-comp-left #cnr-root #cnr-companion.cc-leave { animation-name: cc-in-lef
     // opts.filter limits it to some links (the ticked chapters); opts.dry only counts what it would place.
     function compFillFromLinks(set, opts = {}) {
         if (!set) return 0;
-        const links = (compAll()[navBook]?.[set] || []).filter(l => l.a !== undefined && l.url && l.line !== undefined && (!opts.filter || opts.filter(l)));
-        if (!links.length) return 0;
+        // Which scenes can have a placement, and where, is decided in one place (compRecDefault) for this and the recovery actions.
+        const links = compRecLinks(set), use = opts.filter ? links.filter(opts.filter) : links;
+        if (!use.length) return 0;
         const cuts = compCutsAll()[set] || {};
         const placed = compPlaced(set).concat(compOff(set));
         const added = [];
-        const byChapter = new Map();
-        for (const l of links) (byChapter.get(l.chapter) || byChapter.set(l.chapter, []).get(l.chapter)).push(l);
-        for (const [chapter, ls] of byChapter) {
-            const scenes = cuts[chapter]?.scenes;
-            if (!scenes?.length || comicIsSkipped(set, chapter)) continue;
-            for (const [y0, y1] of scenes) {
-                if (compSceneNotStory(set, compSceneId(chapter, y0, y1))) continue;
-                if (placed.some(p => compSame(p, { chapter, y0, y1 })) || added.some(p => compSame(p, { chapter, y0, y1 }))) continue;
-                // The longest quote inside the scene stands for it.
-                const l = ls.filter(x => compInScene(x.a, y0, y1)).sort((x, y) => (y.quote || "").length - (x.quote || "").length)[0];
-                if (l) added.push({ chapter, y0, y1, url: l.url, line: l.line, quote: l.quote, novel: l.novel, sug: 1, fromLink: 1 });
+        for (const chapter of new Set(use.map(l => l.chapter))) {
+            for (const [y0, y1] of cuts[chapter]?.scenes || []) {
+                const s = { chapter, y0, y1 };
+                if (placed.some(p => compSame(p, s)) || added.some(p => compSame(p, s))) continue;
+                const d = compRecDefault(set, s, links, cuts);
+                if (!d.url || (opts.filter && !use.some(l => l.chapter === chapter && l.url === d.url && l.line === d.line))) continue;
+                added.push({ chapter, y0, y1, url: d.url, line: d.line, quote: d.quote, novel: d.novel, sug: 1, fromLink: 1 });
             }
         }
         if (opts.dry) return added.length;
@@ -20916,7 +21974,7 @@ html.cnr-comp-left #cnr-root #cnr-companion.cc-leave { animation-name: cc-in-lef
             comp.marks = "";
         }
         compFlagSet(set, "omit", chapter, true);
-        end(nt("Omitted " + chapter + (mode === "clearAuto" && plan.auto ? " and cleared " + plan.auto + " automatic links" : ""), "已略去 " + chapter + (mode === "clearAuto" && plan.auto ? "，並清除 " + plan.auto + " 個自動連結" : "")));
+        end(nt("Omitted " + chapter + (mode === "clearAuto" && plan.auto ? " and cleared " + plan.auto + (plan.auto === 1 ? " automatic link" : " automatic links") : ""), "已略去 " + chapter + (mode === "clearAuto" && plan.auto ? "，並清除 " + plan.auto + " 個自動連結" : "")));
         return plan;
     }
     function compUnomit(set, chapter) {
@@ -20939,7 +21997,7 @@ html.cnr-comp-left #cnr-root #cnr-companion.cc-leave { animation-name: cc-in-lef
             comp.marks = "";
         }
         compBookFlagSet("omit", url, true);
-        end(nt("Omitted a book chapter" + (mode === "clearAuto" && plan.auto ? " and cleared " + plan.auto + " automatic links" : ""), "已略去一個小說章節" + (mode === "clearAuto" && plan.auto ? "，並清除 " + plan.auto + " 個自動連結" : "")));
+        end(nt("Omitted a book chapter" + (mode === "clearAuto" && plan.auto ? " and cleared " + plan.auto + (plan.auto === 1 ? " automatic link" : " automatic links") : ""), "已略去一個小說章節" + (mode === "clearAuto" && plan.auto ? "，並清除 " + plan.auto + " 個自動連結" : "")));
         return plan;
     }
     function compBookToggle(kind, url, on) {
@@ -21190,7 +22248,7 @@ html.cnr-comp-left #cnr-root #cnr-companion.cc-leave { animation-name: cc-in-lef
         const redo = [...bookOut.filter(x => { const st = bst(x); return st.kind === "links" || st.search !== "none"; }).map(x => ({ side: "book", x })), ...comicOut.filter(x => done("comic", x)).map(x => ({ side: "comic", x })), ...[...T.pairs].map(k => ({ side: "pair", k }))];
         const mark = side => { const list = side === "book" ? book : comic; const sk = list.filter(x => (side === "book" ? compBookSkipped(x.url) : comicIsSkipped(set, x.key))), om = list.filter(x => (side === "book" ? compBookOmitted(x.url) : compIsOmitted(set, x.key))); return { all: list, skipped: sk, omitted: om, skip: list.filter(x => !sk.includes(x)), omit: list.filter(x => !om.includes(x)) }; };
         let fill = 0;
-        try { fill = compFillFromLinks(set, { dry: true, filter: l => compTickHit(T, l) || T.links.has(l.id) || compLinkInTickedScene(T, l) }); } catch { /* scenes are not cut yet */ }
+        try { const t = compRecTargetFromTicks(); if (!compRecEmpty(t)) fill = compRecPlan("find", t).regen.length; } catch { /* scenes are not cut yet */ }
         return { reach, book, comic, find, redo, fill, markBook: mark("book"), markComic: mark("comic"), pairs: [...T.pairs], links: [...T.links], places: [...T.places], scenes: reach.scenes, total: compTickTotal() };
     }
 
@@ -21204,22 +22262,17 @@ html.cnr-comp-left #cnr-root #cnr-companion.cc-leave { animation-name: cc-in-lef
         end(nt("Accepted " + n + " placements", "已採用 " + n + " 個放置"));
         compCorrDirty();
     }
-    const COMP_CLEAR = { reset_all: () => true, suggestions: p => p.sug, accepted: p => !p.sug && p.auto, mine: p => compIsMine(p), reset: p => p.sug || p.auto };
-    // choice: "suggestions" | "accepted" | "mine" | "reset"
+    // reset_all: the Remove of ticked placements (it removes, it never makes anything again). Making placements again, Restore and
+    // the resets are the recovery engine's (companion_recover.js).
+    const COMP_CLEAR = { reset_all: () => true, suggestions: p => p.sug, accepted: p => !p.sug && p.auto, mine: p => compIsMine(p) };
+    // choice: "reset_all" | "suggestions" | "accepted" | "mine"
     function compScopeClear(reach, choice) {
         const set = comp.set, gone = reach.places.filter(COMP_CLEAR[choice]), ids = new Set(gone.map(p => p.id));
-        if (!gone.length && choice !== "reset") return 0;
+        if (!gone.length) return 0;
         const end = compHistBegin("");
         compAddOff(gone, set);
         compSetPlaced(compPlaced().filter(p => !ids.has(p.id)));
         for (const id of ids) compTicks("places").delete(id);   // your own removal: no "ticks removed" notice
-        if (choice === "reset") { // forget what was removed in these chapters, then suggest again from the links
-            const off = compOffAll(), here = new Set(reach.places.map(p => p.chapter + "|" + p.y0 + "|" + p.y1));
-            if (off[navBook]?.[set]) { off[navBook][set] = off[navBook][set].filter(o => !here.has(o.chapter + "|" + o.y0 + "|" + o.y1)); GM_setValue(PICS_OFF_KEY, JSON.stringify(off)); }
-            compFillSig = "";
-            const T = compTickStore();
-            try { compFillFromLinks(set, { filter: l => compTickHit(T, l) || T.links.has(l.id) || compLinkInTickedScene(T, l) }); } catch { /* scenes are not cut yet */ }
-        }
         compPicsRender(true);
         const words = { reset_all: nt("placements", "個放置"), suggestions: nt("suggestions", "建議"), accepted: nt("accepted placements", "已採用的放置"), mine: nt("of my placements", "我的放置"), reset: nt("placements (reset)", "個放置（還原）") };
         end((choice === "mine" || choice === "reset_all" ? nt("Removed ", "已移除 ") : choice === "reset" ? nt("Reset ", "已還原 ") : nt("Cleared ", "已清除 ")) + gone.length + " " + words[choice]);
@@ -21242,7 +22295,7 @@ html.cnr-comp-left #cnr-root #cnr-companion.cc-leave { animation-name: cc-in-lef
         compAsk(nt("Remove " + list.length + " links?", "移除 " + list.length + " 個連結？"), nt("Unlink " + list.length, "取消連結 " + list.length), () => compScopeUnlink({ links: list }), undefined,
             { small: nt("Remove " + list.length + " links?", "移除 " + list.length + " 個連結？"), big: nt(auto + " automatic · " + mine + " manual", "自動 " + auto + " 個 · 手動 " + mine + " 個"), body: nt((mine ? "Your " + mine + " manual " + (mine === 1 ? "link is" : "links are") + " inside what you ticked and " + (mine === 1 ? "goes" : "go") + " too. " : "") + "Placements stay (an automatic one that loses its link is marked for review). Undo for 10 seconds, or from History.", (mine ? "你勾選範圍內的 " + mine + " 個手動連結也會移除。" : "") + "放置保留（失去連結的自動放置會標為待檢視）。10 秒內可復原，或到「歷史」復原。"), danger: true });
     }
-    function compScopeCounts(reach) { return { suggestions: reach.places.filter(COMP_CLEAR.suggestions).length, accepted: reach.places.filter(COMP_CLEAR.accepted).length, mine: reach.places.filter(COMP_CLEAR.mine).length, reset: reach.places.filter(COMP_CLEAR.reset).length }; }
+    function compScopeCounts(reach) { return { suggestions: reach.places.filter(COMP_CLEAR.suggestions).length, accepted: reach.places.filter(COMP_CLEAR.accepted).length, mine: reach.places.filter(COMP_CLEAR.mine).length }; }
     // Where a clear choice reaches, in words: "5 in 3 chapters: comic 48 (2), 50 (1)".
     function compScopeWhere(reach, choice) {
         // Named by the side that is ticked: book chapters when only the book side is ticked, comic chapters otherwise.
@@ -21328,14 +22381,7 @@ html.cnr-comp-left #cnr-root #cnr-companion.cc-leave { animation-name: cc-in-lef
             "重新找出 " + list.length + " 個漫畫章節的連結" + (domain ? "（只對 " + domain.length + " 個小說章節）" : "") + "？自動連結 " + auto + " 個會重新尋找。你的 " + mine + " 個手動與編輯過的連結及全部 " + placed + " 個放置保留；失去連結的放置會保留並標為待檢視。" + compEstimateText(list.length)),
             nt("Redo " + list.length, "重新找 " + list.length), () => compJobSubmit(list, { fresh: true, kind: "redo", ...(domain ? { domain } : {}) }));
     }
-    function compScopeFindPlacements() {
-        const end = compHistBegin(""), T = compTickStore();
-        let n = 0;
-        try { n = compFillFromLinks(comp.set, { filter: l => compTickHit(T, l) || T.links.has(l.id) || compLinkInTickedScene(T, l) }); } catch { /* scenes are not cut yet */ }
-        compPicsRender(true);
-        end(nt("Suggested " + n + " placements", "已建議 " + n + " 個放置"));
-        compCorrDirty();
-    }
+    function compScopeFindPlacements() { return compRecRun(compRecPlan("find", compRecTargetFromTicks())); }
     // Read ›: one chapter is ticked, so take the person there.
     function compScopeRead(side, x) {
         if (!x) return;
@@ -21400,6 +22446,10 @@ html.cnr-comp-left #cnr-root #cnr-companion.cc-leave { animation-name: cc-in-lef
         const bits = compCorrBits();
         if (box.dataset.key === bits) return;
         box.dataset.key = bits;
+        // The card is rebuilt, so the focused control is replaced: focus goes to its new copy (same cell, same id), or the next
+        // key would go to the page (and an arrow would turn it).
+        const f = document.activeElement, fsel = f && f !== box && box.contains(f) ? (f.dataset?.i !== undefined && f.closest("[data-cx-nav-keys]") ? '[data-cx-nav-keys] [data-i="' + f.dataset.i + '"]' : f.id ? "#" + CSS.escape(f.id) : f.dataset?.pair ? '[data-pair="' + CSS.escape(f.dataset.pair) + '"]' : "") : "";
+        if (fsel) requestAnimationFrame(() => { if (!box.contains(document.activeElement)) box.querySelector(fsel)?.focus({ preventScroll: true }); });
         box.replaceChildren();
         const c = compCorr(), items = compItems(side), stats = compCorrStats(side), N = items.length;
         const jobCard = compJobCard(side); if (jobCard) box.append(jobCard);
@@ -21475,7 +22525,7 @@ html.cnr-comp-left #cnr-root #cnr-companion.cc-leave { animation-name: cc-in-lef
         cap.append(hint);
         if (ranging) { const x = compB("mn", nt("Cancel", "取消"), () => { c.rangeMode = ""; c.rangeFrom = undefined; compCorrDirty(); }); x.id = "cc-range-cancel"; cap.append(x); }
         cap.append(key);
-        const grid = compH("div", "cs " + (side === "book" ? "bk" : "cm")); grid.setAttribute("role", "group"); grid.setAttribute("aria-label", side === "book" ? nt("Chapters of the book", "小說章節") : nt("Chapters of the comic", "漫畫章節"));
+        const grid = compH("div", "cs " + (side === "book" ? "bk" : "cm")); grid.dataset.cxNavKeys = "1"; grid.setAttribute("role", "group"); grid.setAttribute("aria-label", side === "book" ? nt("Chapters of the book", "小說章節") : nt("Chapters of the comic", "漫畫章節"));
         const open = compOpenId(side), mine = T[side];
         for (const x of items.slice(w.from, w.to)) {
             const s = stats.get(x.id), stt = compChapterState(side, x, s), b = compH("b"), cls = [];
@@ -21596,7 +22646,7 @@ html.cnr-comp-left #cnr-root #cnr-companion.cc-leave { animation-name: cc-in-lef
         if (on("status")) { pop.append(compH("h6", "", nt("Status", "狀態")));
         row(sts("q"), nt("Queued", "排隊中")); row(sts("p"), nt("Processing", "處理中")); row(sts("f"), nt("Failed", "失敗")); row(sts("s"), nt("Skipped by you", "你已略過")); row(sts("o"), nt("Confirmed omission", "已確認略去")); }
         if (on("selection")) { pop.append(compH("h6", "", nt("Selection", "選取")));
-        row(sw("h"), nt("Open", "目前開啟")); row(sw("sc"), nt("Shown", "顯示中")); row('<i class="sw tkd">✓</i>', nt("Ticked", "已勾選")); row(sw("hol"), nt("Holds a ticked pair or link", "含有已勾選的組或連結"));
+        row(sw("h"), nt("Open", "目前開啟")); row(sw("sc"), nt("Shown", "顯示中")); row('<i class="sw tkd"></i>', nt("Ticked", "已勾選")); row(sw("hol"), nt("Holds a ticked pair or link", "含有已勾選的組或連結"));
         row('<svg viewBox="0 0 64 14" width="48" height="14" aria-hidden="true"><rect x="1" y="1" width="12" height="12" rx="3.5" fill="none" stroke="color-mix(in srgb, var(--cx-ink, #7a7a7a) 48%, transparent)" stroke-width="1.5"/><rect x="25" y="1" width="12" height="12" rx="3.5" fill="none" stroke="var(--cx-accent, #6496ff)" stroke-width="1.6"/><path d="M28 7h6" stroke="var(--cx-accent, #6496ff)" stroke-width="1.8" stroke-linecap="round"/><rect x="49" y="1" width="12" height="12" rx="3.5" fill="var(--cx-accent, #6496ff)"/><path d="M52 7.3l2.3 2.3 4-4.4" stroke="var(--cx-on-accent, #0b0d10)" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>', nt("Folded group: none, some, all ticked", "折疊組：無、部分、全部已勾選"), true); }
         const box = css => '<i style="' + css + ';display:inline-block;flex:none;box-sizing:border-box"></i>';
         if (on("cells")) { pop.append(compH("h6", "", nt("Chapter", "章節")));
@@ -21755,7 +22805,7 @@ html.cnr-comp-left #cnr-root #cnr-companion.cc-leave { animation-name: cc-in-lef
         ex.innerHTML = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (c.big ? '<path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/>' : '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>') + "</svg>";
         bar.append(out, pct, inn, ft, ex); wrap.append(bar);
         size(get());
-        sv.tabIndex = 0;
+        sv.tabIndex = 0; sv.dataset.cxNavKeys = "1";   // arrows, page keys, + − 0 belong to the picture while it has focus
         if (c.big) sv.dataset.cxKeys = "1";   // expanded: Esc collapses the picture before it closes anything else
         sv.setAttribute("aria-label", nt("Picture: scroll or drag to move, Ctrl and the wheel, + or − to zoom, 0 to fit", "圖：捲動或拖曳移動，Ctrl 加滾輪或 + − 縮放，0 顯示全部"));
         sv.addEventListener("wheel", e => { if (!e.ctrlKey && !e.metaKey) return; e.preventDefault(); const r = sv.getBoundingClientRect(); zoomTo(get() * Math.exp(-Math.max(-60, Math.min(60, e.deltaY)) / 300), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
@@ -21850,13 +22900,14 @@ html.cnr-comp-left #cnr-root #cnr-companion.cc-leave { animation-name: cc-in-lef
         const c = compCorr(), plan = compCorrPlan(), reach = plan.reach, T = compTickStore();
         const act = compH("div", "act"); act.id = "cc-corr-actions";
         if (compAskInto(card, act)) return;
-        if (c.menu === "clear" && reach.places.length) {
+        const ptarget = plan.total ? compRecTargetFromTicks() : null;
+        if (c.menu === "place" && ptarget && !compRecEmpty(ptarget)) {
             const cn = compScopeCounts(reach), nch = plan.book.length + plan.comic.length;
             const ah = compH("div", "ah"), lab = compH("div");
-            lab.append(compH("small", "", nt("Clear placements" + (nch ? " · " + nch + (nch === 1 ? " ticked chapter" : " ticked chapters") : ""), "清除放置" + (nch ? " · 已勾選 " + nch + " 章" : ""))), compH("b", "", nt(reach.places.length + ": " + cn.suggestions + " suggested, " + cn.accepted + " accepted, " + cn.mine + " by hand", reach.places.length + "：建議 " + cn.suggestions + "，已採用 " + cn.accepted + "，手動 " + cn.mine)));
+            lab.append(compH("small", "", nt("Manage placements" + (nch ? " · " + nch + (nch === 1 ? " ticked chapter" : " ticked chapters") : ""), "管理放置" + (nch ? " · 已勾選 " + nch + " 章" : ""))), compH("b", "", reach.places.length ? nt(reach.places.length + (reach.places.length === 1 ? " placement: " : " placements: ") + [cn.suggestions && cn.suggestions + " suggested", cn.accepted && cn.accepted + " accepted", cn.mine && cn.mine + " yours"].filter(Boolean).join(", "), reach.places.length + " 個放置：" + [cn.suggestions && "建議 " + cn.suggestions, cn.accepted && "已採用 " + cn.accepted, cn.mine && "你的 " + cn.mine].filter(Boolean).join("、")) : nt("No placements here now", "目前沒有放置")));
             ah.append(lab);
             const cb = compB("mn", nt("Close", "關閉"), () => { c.menu = ""; compCorrDirty(); }); cb.id = "cc-corr-clear-close"; ah.append(cb);
-            act.append(ah, compClearMenu(reach)); card.append(act); return;
+            act.append(ah, compPlaceMenu(ptarget, "corr")); card.append(act); return;
         }
         const nBook = plan.book.length, nComic = plan.comic.length, nPairs = plan.pairs.length, nLinks = plan.links.length, nPl = plan.places.length, nSc = plan.scenes.length;
         const kinds = [nBook, nComic, nPairs, nLinks, nPl, nSc].filter(n => n > 0).length;
@@ -21891,7 +22942,6 @@ html.cnr-comp-left #cnr-root #cnr-companion.cc-leave { animation-name: cc-in-lef
         act.append(ah);
         if (c.menu === "tick") act.append(compTickMenu(side, plan));
         if (c.menu === "mark" && (nBook || nComic)) act.append(compMarkMenu(plan));
-        if (c.menu === "clear") act.append(compClearMenu(reach));
         for (const n of note) act.append(compH("div", "as", n));
         const ab = compH("div", "ab two");
         // Unlink acts on what was ticked as a link or a pair only: a ticked chapter next to them adds nothing to it (Unlink is not offered for chapters).
@@ -21905,7 +22955,8 @@ html.cnr-comp-left #cnr-root #cnr-companion.cc-leave { animation-name: cc-in-lef
         if (nRedo) btn("cc-corr-redo", nt("Redo links", "重新找連結"), pairOnly ? null : nRedo, () => compScopeRedo(plan), prim === "redo" ? "pr2" : "");
         if (plan.fill && !nSug && !nClear && plan.total) btn("cc-corr-findpl", nt("Find placements", "找放置"), plan.fill, () => compScopeFindPlacements());
         if (nSug) btn("cc-corr-accept", nt("Accept", "採用"), nSug, () => compScopeAccept(reach));
-        if (nClear) { const b = btn("cc-corr-clear", nt("Clear placements", "清除放置"), nClear, () => { c.menu = c.menu === "clear" ? "" : "clear"; compCorrDirty(); }, "dg"); b.setAttribute("aria-expanded", String(c.menu === "clear")); }
+        // Manage placements: shown whenever one of its seven actions has something to do for the ticks, even with no placement left.
+        if (ptarget && !compRecEmpty(ptarget) && compRecAnyRelevant(ptarget)) { const b = btn("cc-corr-clear", nt("Manage placements", "管理放置"), nClear || null, () => { c.menu = c.menu === "place" ? "" : "place"; compCorrDirty(); }); b.setAttribute("aria-expanded", String(c.menu === "place")); }
         if (kinds > 1 && reach.links.length) btn("cc-corr-show", nt("Show the " + reach.links.length, "顯示這 " + reach.links.length + " 個"), null, () => { c.view[side] = "library"; c.libMode = "links"; compCorrDirty(); });
         if (nUnlink && (nLinks || nPairs)) btn("cc-corr-unlink", nt("Unlink", "取消連結"), nUnlink, () => compAskUnlink(unlinkList), "dg");
         // Skipped chapters are left out of Find and Redo; "Process anyway" runs them once, on request (Skip is never undone by it).
@@ -21980,40 +23031,10 @@ html.cnr-comp-left #cnr-root #cnr-companion.cc-leave { animation-name: cc-in-lef
                 const end = compHistBegin("");
                 compSetLinks(compLinks().filter(l => !ids.has(l.id)));
                 comp.lastKey = "";
-                end(nt("Cleared " + auto.length + " automatic links", "已清除 " + auto.length + " 個自動連結"));
+                end(nt("Cleared " + auto.length + (auto.length === 1 ? " automatic link" : " automatic links"), "已清除 " + auto.length + " 個自動連結"));
                 compCorrDirty();
             }, undefined, { small: nt("Clear automatic links?", "清除自動連結？"), big: nt(auto.length + " links in " + chs + " chapters", auto.length + " 個連結，" + chs + " 章"), body: nt("Your manual links and all placements stay. Undo for 10 seconds, or from History.", "你的手動連結與所有放置保留。10 秒內可復原，或從歷史記錄復原。"), danger: true });
         compCorrDirty();
-    }
-    // Four clear choices, each saying what it reaches and where; the one chosen asks once more before it acts.
-    function compClearMenu(reach) {
-        const c = compCorr(), m = compH("div", "menu clearmenu"), counts = compScopeCounts(reach); m.id = "cc-corr-menu"; compMenuShow(m);
-        const mineN = counts.mine, links = compLinks();
-        const hasLink = p => links.some(l => l.chapter === p.chapter && compInScene(l.a, p.y0, p.y1));
-        const chapters = new Set(reach.places.map(p => p.chapter)).size;
-        const go = (id, label, choice, note, ask) => {
-            if (!counts[choice]) return;
-            const b = compB("opt" + (choice === "reset" || choice === "mine" ? " dg" : ""), "", () => {
-                c.menu = "";
-                const set = reach.places.filter(COMP_CLEAR[choice]), chs = new Set(set.map(p => p.chapter)).size;
-                const again = choice === "reset" ? set.filter(hasLink).length : 0;
-                compAsk(ask.q + " " + compScopeWhere(reach, choice) + ".", ask.ok + " " + counts[choice], () => compScopeClear(reach, choice), undefined,
-                    { small: ask.q, big: choice === "reset" ? nt(counts[choice] + " placements in " + chs + " chapters", counts[choice] + " 個放置，" + chs + " 章") : compScopeWhere(reach, choice),
-                      body: choice === "reset" ? nt(again + " are suggested again from your links. " + (counts[choice] - again) + " have no link and are gone. Your " + mineN + " hand placements and all links stay. Undo for 10 seconds, or from History.", again + " 個會依連結重新建議，" + (counts[choice] - again) + " 個沒有連結而移除。你手動放置的 " + mineN + " 個與所有連結保留。10 秒內可復原，或到「歷史」復原。")
-                           : choice === "mine" ? nt("Only the placements you made by hand go. Suggestions, accepted ones and all links stay. Undo for 10 seconds, or from History.", "只移除你手動放置的。建議、已採用的放置與所有連結保留。10 秒內可復原，或到「歷史」復原。")
-                           : choice === "accepted" ? nt("The " + counts.suggestions + " suggestions, your " + mineN + " hand placements, all links and unticked chapters stay. Undo for 10 seconds, or from History.", "其餘 " + counts.suggestions + " 個建議、你手動放置的 " + mineN + " 個、所有連結與未勾選的章節保留。10 秒內可復原，或到「歷史」復原。")
-                           : nt("The accepted ones, your " + mineN + " hand placements, all links and unticked chapters stay. Undo for 10 seconds, or from History.", "已採用的、你手動放置的 " + mineN + " 個、所有連結與未勾選的章節保留。10 秒內可復原，或到「歷史」復原。"),
-                      danger: true });
-                compCorrDirty();
-            });
-            b.id = id; b.append(compH("span", "", "")); b.querySelector("span").append(compH("b", "", label), compH("small", "", note)); b.append(compH("i", "", String(counts[choice]))); m.append(b);
-        };
-        go("cc-clear-sug", nt("Clear suggestions", "清除建議"), "suggestions", nt("Dashed ones. Not suggested again until reset.", "虛線的放置。重設前不會再建議。"), { q: nt("Clear suggested placements?", "清除建議的放置？"), ok: nt("Clear", "清除") });
-        go("cc-clear-acc", nt("Clear accepted", "清除已採用"), "accepted", nt("Solid ones from suggestions. Yours stay.", "由建議採用的實線放置。你的保留。"), { q: nt("Clear accepted placements?", "清除已採用的放置？"), ok: nt("Clear", "清除") });
-        go("cc-clear-reset", nt("Reset placements", "還原放置"), "reset", nt("The " + counts.reset + " suggested and accepted, then suggests again. Yours stay.", "清除 " + counts.reset + " 個建議與已採用的，再重新建議。你的保留。"), { q: nt("Reset placements?", "還原放置？"), ok: nt("Reset", "還原") });
-        go("cc-clear-mine", nt("Remove my placements", "移除我的放置"), "mine", nt("Only the ones you placed by hand.", "只移除你手動放置的。"), { q: nt("Remove your placements?", "移除你的放置？"), ok: nt("Remove", "移除") });
-        m.append(compH("div", "as", nt("A choice with nothing to act on is not shown.", "沒有可處理項目的選項不會顯示。")));
-        return m;
     }
     const compCorrViewDrawers = {};
 
@@ -22054,7 +23075,9 @@ html.cnr-comp-left #cnr-root #cnr-companion.cc-leave { animation-name: cc-in-lef
             const after = oItems.slice(prev + 1, prev + 1 + 10);
             if (after.length) cols.push({ group: true, from: after[0], to: after[after.length - 1], more: prev + 11 < oItems.length });
         }
-        const tpl = ["40px"].concat(cols.map(k => (k.gap ? "12px" : k.group ? "minmax(40px, 2fr)" : "minmax(24px, 1fr)")), ["58px"]).join(" ");
+        // With no column at all (nothing joined yet, e.g. no placements anywhere) one empty column keeps the grid three wide, so a
+        // dashed row's bar (columns 2 to −2) has a track and its percentage stays on the row instead of wrapping below it.
+        const tpl = ["40px"].concat(cols.length ? cols.map(k => (k.gap ? "12px" : k.group ? "minmax(40px, 2fr)" : "minmax(24px, 1fr)")) : ["minmax(24px, 1fr)"], ["58px"]).join(" ");
         const mat = compH("div", "mat" + (mode === "placements" ? " pl" : "")); mat.id = "cc-corr-matrix";
         const hr = compH("div", "hr"); hr.style.setProperty("--cols", tpl);
         hr.append(compH("b", "", compSideWord(side, true)));
@@ -22063,6 +23086,7 @@ html.cnr-comp-left #cnr-root #cnr-companion.cc-leave { animation-name: cc-in-lef
             else if (k.group) { const b = compH("b"); b.append(compH("i", "tb"), document.createTextNode(k.from.no + (k.more ? "+" : k.from === k.to ? "" : "–" + k.to.no))); hr.append(b); }
             else { const hol = T[side].size && [...(stats.get(T[side].values().next().value)?.pairs.keys() || [])].includes(k.item.id); const b = compH("b", T[other].has(k.item.id) ? "hol" : "", String(k.item.no)); b.title = k.item.title || ""; hr.append(b); }
         }
+        if (!cols.length) hr.append(compH("b", "gh", ""));
         const lastLabel = mode === "placements" ? nt("Placed", "已放置") : side === "book" ? nt("Coverage", "涵蓋") : nt("Linked", "已連結");
         const lb = compH("b", "", lastLabel); lb.style.fontSize = "10.5px"; hr.append(lb);
         mat.append(hr);
@@ -22468,6 +23492,15 @@ html.cnr-comp-left #cnr-root #cnr-companion.cc-leave { animation-name: cc-in-lef
         const drawn = new Set(sceneIds);
         const ts = [...T.scenes].filter(id => drawn.has(id)).map(compSceneParse);
         const tl = links.filter(l => T.links.has(l.id)), tp = places.filter(p => T.places.has(p.id)), n = tl.length + tp.length + ts.length;
+        // Manage placements for what is ticked here (scenes, and the scenes of ticked lines and placements): the same menu.
+        const ptarget = n ? (() => { const cuts = compCutsAll()[comp.set] || {}, ids = new Set(ts.map(x => x.id)); for (const l of tl) { const sc = typeof l.a === "number" && (cuts[l.chapter]?.scenes || []).find(([y0, y1]) => compInScene(l.a, y0, y1)); if (sc) ids.add(compSceneId(l.chapter, sc[0], sc[1])); } return compRecTarget({ scenes: [...ids], places: tp.map(p => p.id) }); })() : null;
+        if (c.menu === "splace" && ptarget) {
+            const ah2 = compH("div", "ah"), lab2 = compH("div");
+            lab2.append(compH("small", "", nt("Manage placements", "管理放置")), compH("b", "", compRecName(ptarget)));
+            ah2.append(lab2);
+            const cb = compB("mn", nt("Close", "關閉"), () => { c.menu = ""; compCorrDirty(); }); cb.id = "cc-corr-clear-close"; ah2.append(cb);
+            act.append(ah2, compPlaceMenu(ptarget, "corr")); card.append(act); return;
+        }
         const ah = compH("div", "ah"), lab = compH("div");
         const quoteOf = x => "“" + (x.quote || "…").slice(0, 40) + "”";
         let small, big;
@@ -22503,9 +23536,310 @@ html.cnr-comp-left #cnr-root #cnr-companion.cc-leave { animation-name: cc-in-lef
             if (!tl[0]) btn("cc-scene-move", nt("Move", "移動"), 0, () => compPickStart({ set: comp.set, chapter: x.chapter, y0: x.y0, y1: x.y1, old: { chapter: x.chapter, y0: x.y0, y1: x.y1, url: x.url, line: x.line } }));
         }
         if (tp.length) btn("cc-scene-remove", nt("Remove", "移除"), tp.length, () => compRemovePlaces(tp), "dg");
+        if (ptarget && compRecAnyRelevant(ptarget)) btn("cc-scene-manage", nt("Manage placements", "管理放置"), 0, () => { c.menu = c.menu === "splace" ? "" : "splace"; compCorrDirty(); });
         if (tl.length) btn("cc-scene-unlink", nt("Unlink", "取消連結"), tl.length, () => compAskUnlink(tl), "dg");
         if (ab.children.length) act.append(ab);
         card.append(act);
+    }
+
+    // =====================================
+    // Placement recovery: one engine for the four ways of making placements from the links again.
+    // =====================================
+    //   Find placements            suggests scenes that have no placement; removals are respected; nothing is removed.
+    //   Restore removed placements forgets the removals in the target and suggests those scenes again; nothing else changes.
+    //   Reset automatic placements suggestions and accepted placements go back to where the links put them; yours stay.
+    //   Reset to default           every placement of the target, yours included, goes back to where the links put them.
+    // None of them touches links, scenes, OCR, flags or another novel's or comic's records. The placement a scene gets is
+    // the one the links give (the longest quote inside the scene, as automatic suggestion always did), and only for a scene
+    // that can have one: its comic chapter's scenes are known, it is a story scene, its chapter is not skipped or omitted,
+    // and the book chapter the link points to is not omitted.
+    //
+    // The target is fixed when the action is chosen (book chapters, comic chapters, pairs, scenes, placements, or the whole
+    // association) and is decided from those identities, the links and the removal records, never from the placements that
+    // happen to exist. Scenes are the unit: a scene belongs to the target when a placement of it is inside the target, when
+    // a removal of it is inside the target, or when the place the links give it is inside the target.
+
+    // A removal record: { chapter, y0, y1 } (the scene), and since 3.30.35 also { url, line, at } (where it was removed from).
+    // Older records have no book side. In a book-chapter or pair target such a record counts when the place the links give its
+    // scene lies inside the target; with no link it is left alone (nothing could be suggested from it, and clearing it could
+    // undo a removal somewhere else). In a comic-chapter, scene or whole target the comic side alone decides.
+
+    const compRecSid = x => compSceneId(x.chapter, x.y0, x.y1);
+    const compRecLinks = (set, book = navBook) => (compAll()[book]?.[set] || []).filter(l => l.a !== undefined && l.url && l.line !== undefined);
+
+    // Where the links put a scene, or why they cannot: scenes (not cut yet), gone (no longer a scene), skipped, omitted,
+    // notStory, nolink.
+    function compRecDefault(set, scene, links, cuts) {
+        const list = cuts[scene.chapter]?.scenes;
+        if (!list?.length) return { why: "scenes" };
+        if (!list.some(([y0, y1]) => compSame({ chapter: scene.chapter, y0, y1 }, scene))) return { why: "gone" };
+        if (comicIsSkipped(set, scene.chapter)) return { why: "skipped" };
+        if (compIsOmitted(set, scene.chapter)) return { why: "omitted" };
+        if (compSceneNotStory(set, compRecSid(scene))) return { why: "notStory" };
+        // The longest quote inside the scene stands for it (ties: the first link, as automatic suggestion always chose).
+        const l = links.filter(x => x.chapter === scene.chapter && compInScene(x.a, scene.y0, scene.y1)).sort((x, y) => (y.quote || "").length - (x.quote || "").length)[0];
+        if (!l) return { why: "nolink" };
+        if (compBookOmitted(l.url)) return { why: "omitted" };
+        return { url: l.url, line: l.line, quote: l.quote, novel: l.novel };
+    }
+
+    // The target, fixed: later changes to ticks, the chapter shown or the reading place do not change it.
+    function compRecTarget(spec) {
+        const arr = v => Object.freeze([...new Set((v || []).filter(Boolean))]);
+        return Object.freeze({ book: navBook, set: comp.set, all: !!spec.all, books: arr(spec.books), comics: arr(spec.comics), pairs: arr(spec.pairs), scenes: arr(spec.scenes), places: arr(spec.places), label: spec.label || "" });
+    }
+    // The ticked objects as a target. Hollow ticks are not ticks; a ticked link or placement stands for its scene.
+    function compRecTargetFromTicks() {
+        const T = compTickStore(), set = comp.set, cuts = compCutsAll()[set] || {}, scenes = new Set(T.scenes);
+        for (const l of compLinks()) if (T.links.has(l.id) && typeof l.a === "number") { const sc = (cuts[l.chapter]?.scenes || []).find(([y0, y1]) => compInScene(l.a, y0, y1)); if (sc) scenes.add(compSceneId(l.chapter, sc[0], sc[1])); }
+        return compRecTarget({ books: [...T.book], comics: [...T.comic], pairs: [...T.pairs], scenes: [...scenes], places: [...T.places] });
+    }
+    const compRecEmpty = t => !t.all && !t.books.length && !t.comics.length && !t.pairs.length && !t.scenes.length && !t.places.length;
+    const compRecRevs = () => [PICS_KEY, PICS_OFF_KEY, COMPANION_LINKS, CUTS_KEY, "cnr-companion-flags-v1", "cnr-comic-flags-v1", "cnr-companion-skip-v1"].map(k => compRev(k)).join(",");
+    // A placement and a removal record, by identity (records are parsed afresh on every read, so objects cannot be compared).
+    const compRecPKey = p => p.id ? "id:" + p.id : [p.chapter, p.y0, p.y1, p.url, p.line].join("|");
+    const compRecOKey = o => [o.chapter, (+o.y0).toFixed(4), (+o.y1).toFixed(4), o.url || "", o.line ?? "", o.at || ""].join("|");
+
+    // What an operation would do to a target. Nothing is written.
+    // op: "find" | "restore" | "resetAuto" | "resetDefault" | "suggestions" | "accepted" | "mine"
+    function compRecPlan(op, target) {
+        const set = target.set, book = target.book;
+        const plan = { op, target, set, book, remove: [], clearOff: [], regen: [], blocked: [], kept: [], revs: compRecRevs(), offInTarget: 0, scenes: 0 };
+        if (!set || set !== comp.set || book !== navBook) { plan.stale = true; return plan; }
+        const pics = compPlaced(set), off = compOff(set), links = compRecLinks(set, book), cuts = compCutsAll()[set] || {};
+        const books = new Set(target.books), comics = new Set(target.comics), pairs = new Set(target.pairs), scenes = new Set(target.scenes), places = new Set(target.places);
+        const memo = new Map(), def = s => { const k = compRecSid(s); if (!memo.has(k)) memo.set(k, compRecDefault(set, s, links, cuts)); return memo.get(k); };
+        const inPlace = p => target.all || books.has(p.url) || comics.has(p.chapter) || pairs.has(p.url + "\n" + p.chapter) || scenes.has(compRecSid(p)) || places.has(p.id);
+        const inDefault = s => { const d = def(s); return !!d.url && (target.all || books.has(d.url) || comics.has(s.chapter) || pairs.has(d.url + "\n" + s.chapter) || scenes.has(compRecSid(s))); };
+        const inOff = o => {
+            if (target.all || comics.has(o.chapter) || scenes.has(compRecSid(o))) return true;
+            if (o.url && (books.has(o.url) || pairs.has(o.url + "\n" + o.chapter))) return true;
+            const d = def(o); return !!d.url && (books.has(d.url) || pairs.has(d.url + "\n" + o.chapter));
+        };
+        // The removal ops of the Remove group: placements inside the target, nothing generated.
+        if (op === "suggestions" || op === "accepted" || op === "mine") {
+            const pick = { suggestions: p => p.sug, accepted: p => !p.sug && p.auto, mine: p => compIsMine(p) }[op];
+            plan.remove = pics.filter(p => inPlace(p) && pick(p));
+            return plan;
+        }
+        // Every scene the target can reach by its links: all cut scenes of target comic chapters, of chapters with a link into a
+        // target book chapter or pair, and the target scenes themselves.
+        const cand = new Map();
+        const addScene = (chapter, y0, y1) => { const s = { chapter, y0, y1 }; cand.set(compRecSid(s), s); };
+        const chaptersOf = new Set(target.all ? Object.keys(cuts) : comics);
+        if (!target.all) for (const l of links) if (books.has(l.url) || pairs.has(l.url + "\n" + l.chapter)) chaptersOf.add(l.chapter);
+        for (const ch of chaptersOf) for (const [y0, y1] of cuts[ch]?.scenes || []) addScene(ch, y0, y1);
+        for (const id of scenes) { const at = id.lastIndexOf("@"), [y0, y1] = id.slice(at + 1).split("-").map(Number); addScene(id.slice(0, at), y0, y1); }
+        for (const p of pics) if (places.has(p.id)) addScene(p.chapter, p.y0, p.y1);
+        const dDef = new Map([...cand].filter(([, s]) => inDefault(s)));
+        const dIn = new Map(pics.filter(inPlace).map(p => [compRecSid(p), { chapter: p.chapter, y0: p.y0, y1: p.y1 }]));
+        const offIn = off.filter(inOff), dOff = new Map(offIn.map(o => [compRecSid(o), { chapter: o.chapter, y0: o.y0, y1: o.y1 }]));
+        plan.offInTarget = dOff.size;
+        // Placements of a comic chapter whose scenes are not known cannot be made again: they are left as they are and named.
+        const known = s => !!cuts[s.chapter]?.scenes?.length;
+        let domain;
+        if (op === "find") {
+            domain = new Map([...dDef].filter(([, s]) => !off.some(o => compSame(o, s))));
+        } else if (op === "restore") {
+            domain = new Map([...dOff].filter(([, s]) => known(s)));
+            for (const [, s] of dOff) if (!known(s)) plan.blocked.push({ scene: s, why: "scenes" });
+            // Only the removals of scenes that can be made again are forgotten: a removal nothing can replace stays recorded.
+            plan.clearOff = off.filter(o => [...domain.values()].some(s => compSame(o, s) && !!def(s).url));
+        } else {
+            const all = new Map([...dIn, ...dOff, ...dDef]);
+            domain = new Map([...all].filter(([, s]) => known(s)));
+            for (const [, s] of all) if (!known(s)) plan.blocked.push({ scene: s, why: "scenes" });
+            const auto = op === "resetAuto";
+            const touch = p => (inPlace(p) || dDef.has(compRecSid(p))) && known(p) && (!auto || p.sug || p.auto);
+            plan.remove = pics.filter(touch);
+            plan.kept = pics.filter(p => inPlace(p) && !known(p));
+            plan.clearOff = off.filter(o => [...domain.values()].some(s => compSame(o, s)));
+        }
+        plan.scenes = domain.size;
+        // What is made again: one suggestion per scene of the domain that is left without a placement.
+        const left = pics.filter(p => !plan.remove.includes(p));
+        for (const [, s] of domain) {
+            if (left.some(p => compSame(p, s))) continue;
+            const d = def(s);
+            if (!d.url) { plan.blocked.push({ scene: s, why: d.why }); continue; }
+            plan.regen.push({ chapter: s.chapter, y0: s.y0, y1: s.y1, url: d.url, line: d.line, quote: d.quote, novel: d.novel, sug: 1, fromLink: 1 });
+        }
+        return plan;
+    }
+    // Counts for the menu and the question, from a plan.
+    function compRecCounts(plan) {
+        const r = plan.remove, ins = p => { const t = plan.target; return t.all || t.books.includes(p.url) || t.comics.includes(p.chapter) || t.pairs.includes(p.url + "\n" + p.chapter) || t.scenes.includes(compRecSid(p)) || t.places.includes(p.id); };
+        const why = {}; for (const b of plan.blocked) why[b.why] = (why[b.why] || 0) + 1;
+        const gone = new Set(r.map(compRecPKey)), mineKept = plan.op === "resetAuto" ? compPlaced(plan.set).filter(p => compIsMine(p) && ins(p) && !gone.has(compRecPKey(p))).length : 0;
+        return { mineKept, sug: r.filter(p => p.sug).length, acc: r.filter(p => !p.sug && p.auto).length, mine: r.filter(compIsMine).length, mineElsewhere: r.filter(p => compIsMine(p) && !ins(p)).length,
+            off: plan.clearOff.length, regen: plan.regen.length, blocked: plan.blocked.length, why, kept: plan.kept.length, removed: r.length, scenes: plan.scenes };
+    }
+    // Is there anything for this operation to do? (Hidden otherwise; never shown greyed out.)
+    function compRecRelevant(plan) {
+        const c = compRecCounts(plan);
+        switch (plan.op) {
+            case "find": return c.regen > 0;
+            case "restore": return plan.offInTarget > 0;
+            case "resetAuto": return c.removed > 0 || c.off > 0 || c.regen > 0;
+            case "resetDefault": return c.removed > 0 || c.off > 0 || c.regen > 0 || plan.scenes > 0 || plan.kept.length > 0;
+            default: return c.removed > 0;
+        }
+    }
+    function compRecAnyRelevant(target) {
+        return ["find", "restore", "resetAuto", "resetDefault", "suggestions", "accepted", "mine"].some(op => compRecRelevant(compRecPlan(op, target)) && (!compIsOff(target.set) || ["suggestions", "accepted", "mine"].includes(op)));
+    }
+    const COMP_REC_WHY = () => ({ scenes: nt("scenes not known yet", "場景尚未切出"), gone: nt("scene no longer exists", "場景已不存在"), skipped: nt("chapter skipped", "章節已略過"), omitted: nt("chapter omitted", "章節已略去"), notStory: nt("not a story scene", "非故事場景"), nolink: nt("no link in the scene", "場景中沒有連結") });
+    // "a, b and c", leaving out empty parts.
+    const compAnd = parts => { const x = parts.filter(Boolean); return x.length < 2 ? (x[0] || "") : nt(x.slice(0, -1).join(", ") + " and " + x[x.length - 1], x.join("、")); };
+    const compEn = (n, one, many) => n + " " + (n === 1 ? one : many);
+    const COMP_REC_WHY_EN = { scenes: n => n + " not cut into scenes yet", gone: n => compEn(n, "scene no longer exists", "scenes no longer exist"), skipped: n => n + " in a skipped chapter", omitted: n => n + " in an omitted chapter", notStory: n => n + " marked not a story scene", nolink: n => compEn(n, "scene has", "scenes have") + " no link" };
+    const compRecWhyText = why => compAnd(Object.entries(why).filter(([, n]) => n).map(([k, n]) => nt((COMP_REC_WHY_EN[k] || (m => m + " " + k))(n), n + " 個" + (COMP_REC_WHY()[k] || k))));
+
+    // Carries out a plan as one change (one Undo, one History entry). Refuses rather than half-doing it.
+    // opts.accept: the new placements are accepted instead of suggested.
+    function compRecApply(plan, opts = {}) {
+        const fail = (why, text) => { compNote(text); if (!comp.box) setStatus(text); try { compToast(text); } catch { /* the panel is closed */ } return { ok: false, why, text }; };
+        if (plan.stale || plan.set !== comp.set || plan.book !== navBook) return fail("stale", nt("The comic or book changed. Nothing was changed.", "漫畫或小說已改變，沒有任何變更。"));
+        if (compAllState.running || compJobs.active || comp.busy) return fail("job", nt("Matching or placing is running. Nothing was changed; try again when it has finished or is paused.", "比對或放置正在進行，沒有任何變更。請在完成或暫停後再試。"));
+        if (compRecRevs() !== plan.revs) return fail("changed", nt("The placements changed while the question was open. Nothing was changed; choose the action again.", "詢問期間放置已改變，沒有任何變更。請重新選擇操作。"));
+        const set = plan.set, before = { pics: GM_getValue(PICS_KEY, ""), off: GM_getValue(PICS_OFF_KEY, "") };
+        const end = compHistBegin("");
+        const regen = opts.accept ? plan.regen.map(p => { const { sug, ...q } = p; return { ...q, auto: 1 }; }) : plan.regen;
+        const c = compRecCounts(plan);
+        try {
+            if (plan.remove.length && ["suggestions", "accepted", "mine"].includes(plan.op)) compAddOff(plan.remove, set);
+            if (plan.remove.length || regen.length) {
+                const gone = new Set(plan.remove.map(compRecPKey));
+                compSetPlaced(compPlaced(set).filter(p => !gone.has(compRecPKey(p))).concat(regen), set);
+            }
+            if (plan.clearOff.length) {
+                const drop = new Set(plan.clearOff.map(compRecOKey)), all = compOffAll();
+                all[navBook] = { ...(all[navBook] || {}), [set]: compOff(set).filter(o => !drop.has(compRecOKey(o))) };
+                GM_setValue(PICS_OFF_KEY, JSON.stringify(all));
+            }
+        } catch (e) {
+            // Put both stores back exactly as they were, so a failed write leaves nothing half done.
+            try { GM_setValue(PICS_KEY, before.pics); GM_setValue(PICS_OFF_KEY, before.off); } catch { /* nothing more can be done */ }
+            end();
+            return fail("storage", nt("Saving failed, so nothing was changed: ", "儲存失敗，因此沒有任何變更：") + (e?.message || e));
+        }
+        comp.figSig = ""; comp.marks = "";
+        try { compPicsRender(true); } catch { /* the pictures are drawn on the next tick */ }
+        const label = compRecResultText(plan.op, c, regen.length);
+        end(label);
+        if (!comp.box) setStatus(label); // with the panel open, its own notice says it (once)
+        try { compCorrDirty(); } catch { compRender(); }
+        return { ok: true, label, counts: c, made: regen.length };
+    }
+    // The result, as it happened.
+    function compRecResultText(op, c, made) {
+        // Zero counts are left out; what could not be placed and what was kept come after the main result.
+        const no = c.blocked ? nt(". Not placed: " + compRecWhyText(c.why), "。無法放置：" + compRecWhyText(c.why)) : "";
+        const kept = c.kept ? nt(". " + compEn(c.kept, "placement", "placements") + " kept: " + (c.kept === 1 ? "its scene is" : "their scenes are") + " not known yet", "。保留 " + c.kept + " 個（場景尚未切出）") : "";
+        const done = parts => compAnd(parts) || nt("nothing to change", "沒有可變更的");
+        switch (op) {
+            case "find": return (made ? nt("Found " + compEn(made, "placement", "placements"), "找到 " + made + " 個放置") : nt("No placements found", "沒有找到放置")) + no;
+            case "restore": return nt("Restored " + compEn(c.off, "removed scene", "removed scenes") + (made ? ": " + made + " suggested" : ""), "已恢復 " + c.off + " 個移除的場景" + (made ? "：建議 " + made + " 個" : "")) + no;
+            case "resetAuto": return nt("Reset automatic placements: ", "已重設自動放置：") + done([c.removed && nt(c.removed + " removed", "移除 " + c.removed), c.off && nt(compEn(c.off, "removal", "removals") + " forgotten", "忘記 " + c.off + " 個移除"), made && nt(made + " suggested", "建議 " + made)])
+                + (c.mineKept ? nt(". " + (c.mineKept === 1 ? "Your 1 placed by hand stays" : "Your " + c.mineKept + " placed by hand stay"), "。你手動的 " + c.mineKept + " 個保留") : "") + no + kept;
+            case "resetDefault": return nt("Reset to default: ", "已重設為預設：") + done([c.removed && nt(c.removed + " removed" + (c.mine ? " (" + c.mine + " yours)" : ""), "移除 " + c.removed + (c.mine ? "（你的 " + c.mine + "）" : "")), c.off && nt(compEn(c.off, "removal", "removals") + " forgotten", "忘記 " + c.off + " 個移除"), made && nt(made + " suggested", "建議 " + made)]) + no + kept;
+            case "suggestions": return nt("Cleared " + compEn(c.removed, "suggestion", "suggestions"), "已清除 " + c.removed + " 個建議");
+            case "accepted": return nt("Cleared " + compEn(c.removed, "accepted placement", "accepted placements"), "已清除 " + c.removed + " 個已採用的放置");
+            case "mine": return nt("Removed " + c.removed + " of your placements", "已移除你的 " + c.removed + " 個放置");
+        }
+        return "";
+    }
+    // Names a target in words: "Book 3", "Comic 2", "Book 3 × Comic 2", "4 chapters", "the whole comic".
+    function compRecName(t) {
+        if (t.label) return t.label;
+        if (t.all) return nt("All of " + t.set + " for this book", "這本小說的整部 " + t.set);
+        const no = (side, id) => { try { return compItems(side).find(x => x.id === id)?.no ?? "?"; } catch { return "?"; } };
+        const parts = [];
+        if (t.books.length) parts.push(nt("Book ", "小說 ") + compRanges(t.books.map(u => no("book", u))));
+        if (t.comics.length) parts.push(nt("Comic ", "漫畫 ") + compRanges(t.comics.map(k => no("comic", k))));
+        for (const k of t.pairs.slice(0, 2)) { const [u, ch] = k.split("\n"); parts.push(nt("Book ", "小說 ") + no("book", u) + " × " + nt("Comic ", "漫畫 ") + no("comic", ch)); }
+        if (t.pairs.length > 2) parts.push(nt((t.pairs.length - 2) + " more pairs", "另 " + (t.pairs.length - 2) + " 組"));
+        if (t.scenes.length) parts.push(t.scenes.length + nt(t.scenes.length === 1 ? " scene" : " scenes", " 個場景"));
+        if (t.places.length) parts.push(t.places.length + nt(t.places.length === 1 ? " placement" : " placements", " 個放置"));
+        return parts.join(" · ");
+    }
+
+    // ---- The menu: Generate and restore / Remove. Built from plans, so every count is what would really happen. ----
+    // where: "corr" (the action block) or "read" (More on the Read tab); ids differ so both can be open at once.
+    function compPlaceMenu(target, where) {
+        const pre = where === "read" ? "cc-rdpl-" : "cc-pl-";
+        const m = compH("div", "menu fourmenu placemenu"); if (where !== "read") { m.id = "cc-corr-menu"; compMenuShow(m); } else m.id = "cc-rdpl-menu";
+        const plans = Object.fromEntries(["find", "restore", "resetAuto", "resetDefault", "suggestions", "accepted", "mine"].map(op => [op, compRecPlan(op, target)]));
+        const off = compIsOff(target.set);
+        const head = (text) => m.append(compH("div", "mh", text));
+        const VERB = { find: nt("Find", "尋找"), restore: nt("Restore", "恢復"), resetAuto: nt("Reset", "重設"), resetDefault: nt("Reset", "重設"), suggestions: nt("Clear", "清除"), accepted: nt("Clear", "清除"), mine: nt("Remove", "移除") };
+        const row = (op, id, title, desc, n, run, cls) => {
+            if (!compRecRelevant(plans[op]) || (off && ["find", "restore", "resetAuto", "resetDefault"].includes(op))) return 0;
+            const r = compH("div", "opt4"), t = compH("span", ""); t.append(compH("b", "", title), compH("small", "", desc)); r.append(t);
+            const b = compB("pill4" + (cls ? " " + cls : ""), "", () => run(plans[op])); b.id = pre + id; b.append(compH("b", "", VERB[op])); if (n !== null) b.append(compH("i", "", String(n)));
+            b.setAttribute("aria-label", title + (n !== null ? " (" + n + ")" : ""));
+            const bs = compH("span", "bs"); bs.append(b); r.append(bs); m.append(r); return 1;
+        };
+        const cnt = op => compRecCounts(plans[op]);
+        let shown = 0;
+        head(nt("Generate and restore", "產生與恢復"));
+        shown += row("find", "find", nt("Find placements", "尋找放置"), nt("Suggests linked scenes that have no placement. Pictures you removed stay removed.", "為有連結但沒有放置的場景提出建議。你移除的圖片保持移除。"), cnt("find").regen, p => compRecRun(p), "");
+        shown += row("restore", "restore", nt("Restore removed placements", "恢復移除的放置"), nt("Brings back the pictures you removed, as suggestions. Every other placement stays as it is.", "把你移除的圖片以建議形式找回。其他放置保持不變。"), plans.restore.offInTarget, p => compRecRun(p), "");
+        shown += row("resetAuto", "resetauto", nt("Reset automatic placements", "重設自動放置"), nt("Suggestions and accepted ones go back to where the links put them. Placed or moved by hand stay.", "建議與已採用的回到連結指定的位置。手動放置或移動的保留。"), cnt("resetAuto").scenes || null, p => compRecAsk(p), "dgp");
+        shown += row("resetDefault", "reset", nt("Reset to default", "重設為預設"), nt("Every picture here, yours too, back to the arrangement the links give. Removed ones come back.", "這裡的每張圖片，包括你的，都回到連結給出的排列。移除的會回來。"), cnt("resetDefault").scenes || null, p => compRecAsk(p), "dgp");
+        const removeShown = ["suggestions", "accepted", "mine"].some(op => compRecRelevant(plans[op]));
+        if (removeShown) head(nt("Remove", "移除"));
+        shown += row("suggestions", "clearsug", nt("Clear suggestions", "清除建議"), nt("Dashed ones. Not suggested again until restored or reset.", "虛線的放置。恢復或重設前不會再建議。"), cnt("suggestions").removed, p => compRecAsk(p), "dgp");
+        shown += row("accepted", "clearacc", nt("Clear accepted", "清除已採用"), nt("Solid ones from suggestions. Yours stay.", "由建議採用的實線放置。你的保留。"), cnt("accepted").removed, p => compRecAsk(p), "dgp");
+        shown += row("mine", "clearmine", nt("Remove my placements", "移除我的放置"), nt("Only the ones placed or moved by hand.", "只移除手動放置或移動的。"), cnt("mine").removed, p => compRecAsk(p), "dgp");
+        if (!shown) m.append(compH("div", "as", off ? nt("Correspondence is turned off for this comic, so nothing can be suggested.", "這本漫畫的對應已停用，因此無法建議。") : nt("Nothing to change here: no placements, removals or links.", "這裡沒有可變更的內容：沒有放置、移除或連結。")));
+        const foot = compH("div", "as");
+        foot.append(document.createTextNode(nt("Links are never changed here. ", "這裡不會變更連結。")));
+        const hist = compB("lnk", nt("History", "歷史"), () => compHistOpen()); hist.id = pre + "history"; foot.append(hist);
+        m.append(foot);
+        m.dataset.shown = String(shown);
+        return m;
+    }
+    // Find and Restore change nothing you made: they act at once, with Undo.
+    function compRecRun(plan, opts) {
+        const r = compRecApply(plan, opts);
+        try { const c = compCorr(); c.menu = ""; } catch { /* fine */ }
+        try { comp.rdPlaceOpen = false; } catch { /* fine */ }
+        compRender();
+        return r;
+    }
+    // The resets and removals ask first, naming the target and what each kind of placement will undergo.
+    function compRecAsk(plan) {
+        const c = compRecCounts(plan), name = compRecName(plan.target), en = compEn;
+        // Each sentence names only what will really happen; kinds with nothing in them are left out.
+        const est = c.regen ? nt(" About " + en(c.regen, "suggestion is", "suggestions are") + " expected from the links (not guaranteed).", "預計會依連結產生約 " + c.regen + " 個建議（不保證）。") : nt(" The links give no suggestions here.", "這裡無法依連結產生建議。");
+        const blocked = c.blocked ? nt(" " + c.blocked + " cannot be placed again: " + compRecWhyText(c.why) + ".", c.blocked + " 個無法再放置：" + compRecWhyText(c.why) + "。") : "";
+        const kept = c.kept ? nt(" " + en(c.kept, "placement stays", "placements stay") + " because " + (c.kept === 1 ? "its scene is" : "their scenes are") + " not known yet.", "有 " + c.kept + " 個放置因場景尚未切出而保留。") : "";
+        const tail = nt(" Links stay as they are. Undo for 10 seconds, or from History.", "連結保持不變。10 秒內可復原，或到「歷史」。");
+        const removes = parts => { const t = compAnd(parts); return t ? nt("Removes " + t + ".", "移除" + t + "。") : nt("Nothing is placed here now.", "這裡目前沒有放置。"); };
+        const forgets = c.off ? nt(" Forgets " + en(c.off, "removal", "removals") + ", so " + (c.off === 1 ? "that picture" : "those pictures") + " can be suggested again.", "忘記 " + c.off + " 個移除，讓這些圖片可以再被建議。") : "";
+        let q, ok, body, check;
+        if (plan.op === "resetDefault") {
+            q = nt("Reset to default?", "重設為預設？"); ok = nt("Reset", "重設");
+            body = removes([c.sug && nt(en(c.sug, "suggestion", "suggestions"), c.sug + " 個建議"), c.acc && nt(en(c.acc, "accepted automatic placement", "accepted automatic placements"), c.acc + " 個已採用的自動放置"), c.mine && nt(c.mine + " placed or moved by hand" + (c.mineElsewhere ? " (" + c.mineElsewhere + " of them in other chapters)" : ""), c.mine + " 個手動放置或移動的" + (c.mineElsewhere ? "（其中 " + c.mineElsewhere + " 個在其他章節）" : ""))])
+                + forgets + est + blocked + kept + tail;
+            check = { label: nt("Accept the new suggestions", "採用新的建議"), value: false };
+        } else if (plan.op === "resetAuto") {
+            q = nt("Reset automatic placements?", "重設自動放置？"); ok = nt("Reset", "重設");
+            const mineHere = c.mineKept;
+            body = removes([c.sug && nt(en(c.sug, "suggestion", "suggestions"), c.sug + " 個建議"), c.acc && nt(en(c.acc, "accepted automatic placement", "accepted automatic placements"), c.acc + " 個已採用的自動放置")])
+                + forgets + (mineHere ? nt(" Your " + mineHere + " placed or moved by hand " + (mineHere === 1 ? "stays" : "stay") + ".", "你手動放置或移動的 " + mineHere + " 個保留。") : "") + est + blocked + kept + tail;
+            check = { label: nt("Accept the new suggestions", "採用新的建議"), value: false };
+        } else {
+            const what = { suggestions: nt(en(c.removed, "suggestion goes", "suggestions go"), c.removed + " 個建議"), accepted: nt(en(c.removed, "accepted placement goes", "accepted placements go"), c.removed + " 個已採用的放置"), mine: nt(c.removed + " placed or moved by hand " + (c.removed === 1 ? "goes" : "go"), c.removed + " 個你手動放置或移動的放置") }[plan.op];
+            q = { suggestions: nt("Clear suggestions?", "清除建議？"), accepted: nt("Clear accepted placements?", "清除已採用的放置？"), mine: nt("Remove your placements?", "移除你的放置？") }[plan.op];
+            ok = plan.op === "mine" ? nt("Remove", "移除") : nt("Clear", "清除");
+            body = nt(what + "; " + (c.removed === 1 ? "it is" : "they are") + " remembered as removed, so not suggested again until restored or reset. Everything else stays.", what + "會移除，並記為已移除，在恢復或重設前不會再建議。其他保持不變。") + tail;
+        }
+        try { const cc = compCorr(); cc.menu = ""; } catch { /* fine */ }
+        comp.rdPlaceOpen = false;
+        compAsk(q + " " + name + ".", ok + (c.removed ? " " + c.removed : ""), () => compRecApply(plan, { accept: !!plan.acceptChosen }), undefined,
+            { small: q, big: name, body, danger: true, check, onCheck: v => { plan.acceptChosen = v; } });
     }
 
     // ---- Under the Correspondence card: Matching (comic), Placements in reading order (book), Scenes in reading order (comic Scenes) ----
@@ -22539,7 +23873,7 @@ html.cnr-comp-left #cnr-root #cnr-companion.cc-leave { animation-name: cc-in-lef
         }).catch(() => { /* no thumbnail */ });
         return w;
     }
-    const compTick = () => { const i = compH("i", "tkb"); i.textContent = "✓"; return i; };
+    const compTick = () => { const i = compH("i", "tkb"); i.setAttribute("aria-hidden", "true"); return i; };
 
     // ---------- Matching ----------
     function compMatchStage(set) {
@@ -23045,15 +24379,21 @@ html.cnr-comp-left #cnr-root #cnr-companion.cc-leave { animation-name: cc-in-lef
         const rmB = mk("div", "rd-ib"); const rmSub = mk("span", "rd-sub", ""); rmB.append(mk("b", "cc-bl", nt("Remove and clear", "移除與清除")), rmSub);
         const rmC = mk("span", "rd-rmc"); rmC.innerHTML = rdIcon("down", 18);
         rmHead.append(rmG, rmB, rmC);
-        const rmList = mk("div", "rd-rmlist"); rmList.hidden = true;
+        const rmList = mk("div", "placemenu rd-rmlist"); rmList.id = "cc-rmlist"; rmList.hidden = true;
         rmHead.addEventListener("click", () => { rmList.hidden = !rmList.hidden; rmHead.setAttribute("aria-expanded", String(!rmList.hidden)); rmC.classList.toggle("is-open", !rmList.hidden); });
-        rmList.append(
-            item(p.btnClearPics, "trash", nt("Clear suggestions", "清除建議"), nt("Dashed ones. Accepted ones stay.", "虛線的放置，已採用的保留")),
-            item(p.btnClearAcc, "trash", nt("Clear accepted", "清除已採用"), nt("Solid ones from suggestions. Yours stay.", "由建議採用的放置，你的保留")),
-            item(p.btnClearMine, "trash", nt("Remove my placements", "移除我的放置"), nt("Only the ones you placed by hand.", "只移除你手動放置的")),
-            item(p.btnClear, "trash", nt("Clear automatic links", "清除自動連結"), nt("Yours stay.", "你的連結保留")),
-            item(p.btnUnpin, "minus", nt("Remove my link here", "移除這裡我的連結"), nt("The nearest one at or before where you read.", "閱讀位置之前最近的一個")),
-        );
+        // Placements have their own section (Manage placements, below); this list keeps the link removals. Its rows look like
+        // Manage placements' rows: a title, a line of explanation and the action as a pill on the right.
+        const subRow = (btn, title, desc, verb) => {
+            const r = mk("div", "opt4"), t = mk("span", ""); t.append(mk("b", "", title), mk("small", "", desc)); r.append(t);
+            btn.className = "pill4 dgp"; btn.replaceChildren(mk("b", "", verb)); const n = mk("i", ""); btn.append(n);
+            btn.title = desc; btn.setAttribute("aria-label", title);
+            btn.addEventListener("click", () => setTimeout(p.close, 0)); // it acts at once (with Undo), so the sheet closes like the other rows
+            const bs = mk("span", "bs"); bs.append(btn); r.append(bs);
+            r.btn = btn; r.count = n; return r;
+        };
+        const rowClear = subRow(p.btnClear, nt("Clear automatic links", "清除自動連結"), nt("Of this comic chapter. Yours stay. Undo afterwards.", "本漫畫章節的。你的保留，之後可復原。"), nt("Clear", "清除"));
+        const rowUnpin = subRow(p.btnUnpin, nt("Remove my link here", "移除這裡我的連結"), nt("The nearest one at or before where you read. Undo afterwards.", "閱讀位置之前最近的一個，之後可復原。"), nt("Remove", "移除"));
+        rmList.append(rowClear, rowUnpin);
         // Three groups with 12 px between them; a group with nothing to show disappears (see rdMoreSync).
         const group = (...nodes) => { const g = mk("div", "rd-grp"); g.append(...nodes); return g; };
         const g1 = group(
@@ -23066,8 +24406,48 @@ html.cnr-comp-left #cnr-root #cnr-companion.cc-leave { animation-name: cc-in-lef
             find,
             item(p.btnKeep, "check", nt("Accept all suggestions", "採用全部建議"), nt("Turn every suggested placement into yours", "把每個建議放置變成你的")),
             item(p.btnReread, "reload", nt("Read the pictures again", "重新讀取圖片"), nt("Read the text in this chapter’s pictures once more", "重新讀取本章圖片中的文字")));
-        const g3 = group(rmHead, rmList);
-        more.replaceChildren(summary, grab, head, g1, g2, g3);
+        // Manage placements: the same seven actions as on the Correspondence tab, for a target named here, so the chapter being
+        // read can be put back without ticking anything. The target is chosen explicitly: the book chapter being read, the comic
+        // chapter shown, the two together, or the whole comic for this book. It stays offered when every picture is gone.
+        const plHead = mk("button", "cx-btn rd-it rd-rm"); plHead.type = "button"; plHead.id = "cc-rd-place"; plHead.setAttribute("aria-expanded", "false");
+        const plG = mk("span", "rd-g"); plG.innerHTML = rdIcon("pin", 20);
+        const plB = mk("div", "rd-ib"); const plSub = mk("span", "rd-sub", nt("Find, restore, reset or clear pictures in the text", "尋找、恢復、重設或清除文字中的圖片")); plB.append(mk("b", "cc-bl", nt("Manage placements", "管理放置")), plSub);
+        const plC = mk("span", "rd-rmc"); plC.innerHTML = rdIcon("down", 18);
+        plHead.append(plG, plB, plC);
+        const plBox = mk("div", "rd-plbox"); plBox.id = "cc-rdpl"; plBox.hidden = true;
+        const plFill = () => {
+            plBox.replaceChildren();
+            const pos = compPosition(), url = pos?.url || "", ch = comp.chapter || "";
+            const no = (side, id) => { try { return compItems(side).find(x => x.id === id)?.no ?? "?"; } catch { return "?"; } };
+            const scopes = [];
+            if (url) scopes.push(["book", nt("Book " + no("book", url), "小說 " + no("book", url)), { books: [url], label: nt("Book chapter " + no("book", url) + " (reading)", "小說第 " + no("book", url) + " 章（閱讀中）") }]);
+            if (ch) scopes.push(["comic", nt("Comic " + no("comic", ch), "漫畫 " + no("comic", ch)), { comics: [ch], label: nt("Comic chapter " + no("comic", ch) + " (shown)", "漫畫第 " + no("comic", ch) + " 章（顯示中）") }]);
+            if (url && ch) scopes.push(["pair", nt("Both together", "兩者合併"), { pairs: [url + "\n" + ch], label: nt("Book " + no("book", url) + " × Comic " + no("comic", ch), "小說 " + no("book", url) + " × 漫畫 " + no("comic", ch)) }]);
+            scopes.push(["all", nt("Whole comic", "整部漫畫"), { all: true }]);
+            if (!scopes.some(x => x[0] === comp.rdPlScope)) comp.rdPlScope = scopes[0][0];
+            const seg = mk("div", "rd-plseg"); seg.setAttribute("role", "group"); seg.setAttribute("aria-label", nt("Which pictures", "哪些圖片"));
+            for (const [id, label] of scopes) { const b = mk("button", id === comp.rdPlScope ? "is-on" : "", label); b.type = "button"; b.dataset.scope = id; b.setAttribute("aria-pressed", String(id === comp.rdPlScope)); b.addEventListener("click", () => { comp.rdPlScope = id; plFill(); }); seg.append(b); }
+            const pick = scopes.find(x => x[0] === comp.rdPlScope);
+            const tgt = compRecTarget(pick[2]);
+            const name = mk("div", "rd-plname", compRecName(tgt));
+            plBox.append(seg, name, compPlaceMenu(tgt, "read"));
+        };
+        plHead.addEventListener("click", () => { plBox.hidden = !plBox.hidden; plHead.setAttribute("aria-expanded", String(!plBox.hidden)); plC.classList.toggle("is-open", !plBox.hidden); comp.rdPlaceOpen = !plBox.hidden; if (!plBox.hidden) plFill(); });
+        const hist = mine("cc-more-history", "clock", nt("History", "歷史"), nt("Undo earlier changes to links and placements", "復原先前對連結與放置的變更"), () => { p.close(); compHistOpen(); });
+        const g3 = group(plHead, plBox, rmHead, rmList);
+        const g4 = group(hist);
+        // The title stays put above the list; only the list scrolls, so nothing ever slides under "More".
+        const body = mk("div", "rd-sbody"); body.append(g1, g2, g3, g4);
+        more.replaceChildren(summary, grab, head, body);
+        const fit = () => {
+            if (!more.open || !comp.box) return;
+            const cap = Math.min(comp.box.clientHeight * 0.88, 760); // the sheet's own limit (read.css)
+            const used = more.offsetHeight - body.offsetHeight;
+            more.style.setProperty("--rd-sbody-max", Math.max(120, Math.floor(cap - used)) + "px");
+        };
+        more.addEventListener("toggle", () => { if (more.open) { body.scrollTop = 0; requestAnimationFrame(fit); } });
+        addEventListener("resize", fit);
+        comp.rdMoreFit = fit;
         comp.rdMoreSync = () => {
             const inline = compMode() === "inline";
             p.btnFree.hidden = !inline;
@@ -23076,11 +24456,17 @@ html.cnr-comp-left #cnr-root #cnr-companion.cc-leave { animation-name: cc-in-lef
             p.btnKeep.hidden = !here.some(q => q.sug);
             find.hidden = !comp.meta;
             { const pos = compPosition(); p.btnUnpin.hidden = !pos || !compLinks().some(l => l.url === pos.url && !l.auto && l.chapter === comp.chapter); }
-            const shown = [...rmList.children].filter(b => !b.hidden).length;
-            rmHead.hidden = !shown;
-            rmSub.textContent = nt(shown + (shown === 1 ? " action" : " actions") + ", each asks first", shown + " 個操作，每個都會先詢問");
-            if (!shown) rmList.hidden = true;
-            for (const g of more.querySelectorAll(":scope > .rd-grp")) g.hidden = ![...g.children].some(n => !n.hidden);
+            plHead.hidden = !comp.set;
+            if (!comp.rdPlaceOpen && !plBox.hidden) { plBox.hidden = true; plHead.setAttribute("aria-expanded", "false"); plC.classList.remove("is-open"); }
+            else if (comp.rdPlaceOpen && !plBox.hidden && plBox.dataset.revs !== compRecRevs() + "|" + (compPosition()?.url || "") + "|" + comp.chapter) { plBox.dataset.revs = compRecRevs() + "|" + (compPosition()?.url || "") + "|" + comp.chapter; plFill(); }
+            hist.hidden = !comp.set;
+            { const auto = compLinks().filter(l => l.auto && l.chapter === comp.chapter).length; p.btnClear.hidden = !auto; rowClear.count.textContent = auto ? String(auto) : ""; }
+            for (const r of [rowClear, rowUnpin]) r.hidden = r.btn.hidden;
+            const shown = [rowClear, rowUnpin].filter(r => !r.hidden);
+            rmHead.hidden = !shown.length;
+            rmSub.textContent = shown.length === 2 ? nt("Clear automatic links, or remove your link here", "清除自動連結，或移除這裡你的連結") : shown[0] === rowUnpin ? nt("Remove your link here", "移除這裡你的連結") : nt("Clear this chapter’s automatic links", "清除本章的自動連結");
+            if (!shown.length) rmList.hidden = true;
+            for (const g of body.querySelectorAll(":scope > .rd-grp")) g.hidden = ![...g.children].some(n => !n.hidden);
         };
     }
 
@@ -23489,12 +24875,17 @@ html.cnr-comp-left #cnr-root #cnr-companion.cc-leave { animation-name: cc-in-lef
         const box = comp.box;
         if (!box) return;
         box.querySelector("#cc-toast")?.remove();
-        const gone = () => { t.remove(); if (!box.querySelector("#cc-toast")) delete box.dataset.toast; };
+        const gone = () => { t.remove(); if (!box.querySelector("#cc-toast")) delete box.dataset.toast; try { comp.stackSync?.(); } catch { /* fine */ } };
         const t = el("div");
         t.id = "cc-toast"; t.className = "cc-toast"; t.setAttribute("role", "status");
         t.append(el("span", text));
         if (undo) { const b = el("button", nt("Undo", "復原")); b.type = "button"; b.addEventListener("click", () => { clearTimeout(comp.toastTimer); undo(); gone(); }); t.append(b); }
-        box.append(t); box.dataset.toast = "1";
+        // Docked in the panel, just above the bottom bar (or at the bottom when there is none): the views above make room
+        // for it instead of being covered. In full screen it floats above the bottom pill (read.css).
+        const foot = box.querySelector(":scope > #cc-foot");
+        if (foot) box.insertBefore(t, foot); else box.append(t);
+        box.dataset.toast = "1";
+        try { comp.stackRO?.observe(t); comp.stackSync?.(); } catch { /* fine */ }
         clearTimeout(comp.toastTimer);
         comp.toastTimer = setTimeout(() => { t.classList.add("is-leaving"); setTimeout(gone, 260); }, 10000);
     }
@@ -23514,8 +24905,39 @@ html.cnr-comp-left #cnr-root #cnr-companion.cc-leave { animation-name: cc-in-lef
         }
         host.append(Object.assign(el("p", nt("Undo stays while what it changed is unchanged.", "復原只在被改動的內容沒有再變動時保留。")), { className: "cc-hist-foot" }));
     }
+    // History as a screen of its own (like All links): opened from More on the Read tab or from Manage placements, closed with
+    // Done or Escape. It lists this novel and comic's changes, newest first, each with Undo while it can still be undone.
+    function compHistOpen() {
+        comp.histOpen = true;
+        try { compCorr().menu = ""; } catch { /* fine */ }
+        comp.closeMore?.();
+        compRender();
+        requestAnimationFrame(() => comp.box?.querySelector("#cc-hist-done")?.focus({ preventScroll: true }));
+    }
+    function compHistClose() { if (!comp.histOpen) return false; comp.histOpen = false; compRender(); return true; }
+    function rdHistRender() {
+        const box = comp.box;
+        if (!box) return;
+        let view = box.querySelector("#cc-histview");
+        const open = !!comp.histOpen && !!comp.set;
+        box.dataset.hist = open ? "1" : "";
+        if (!view) { view = el("div"); view.id = "cc-histview"; view.className = "rd-links rd-hist"; box.insertBefore(view, box.querySelector("#cc-foot")); }
+        view.hidden = !open;
+        if (!open) return;
+        if (!view.querySelector("#cc-history")) {
+            const head = el("div"); head.className = "rd-lh";
+            const t = el("div"); t.className = "rd-lt"; t.append(el("b", nt("History", "歷史")), el("span", comp.set + nt(" · this book only", " · 只限這本小說")));
+            const done = el("button", nt("Done", "完成")); done.type = "button"; done.id = "cc-hist-done"; done.className = "rd-ldone"; done.addEventListener("click", compHistClose);
+            head.append(t, done);
+            const body = el("div"); body.className = "rd-lbody";
+            const host = el("div"); host.id = "cc-history"; body.append(host);
+            view.append(head, body);
+        }
+        view.querySelector(".rd-lt span").textContent = comp.set + nt(" · this book only", " · 只限這本小說");
+        compHistRender();
+    }
     const COMP_HIST_CSS = `
-#cnr-root #cnr-companion .cc-toast { position: absolute; left: 16px; right: 16px; bottom: calc(var(--cc-foot-h, 0px) + var(--cc-pin-h, 0px) + var(--cc-search-h, 0px) + 16px); z-index: 40; display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 8px 0 14px; border-radius: 20px; background: var(--cx-raised, #1c1c1c); color: var(--cx-ink, #ededed); font-size: 13px; box-shadow: 0 6px 24px rgba(0,0,0,.45); animation: mo-up var(--mo-base) var(--mo-ease) both; }
+#cnr-root #cnr-companion .cc-toast { position: relative; flex: none; margin: 0; z-index: 40; display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 8px 0 14px; border-radius: 20px; background: var(--cx-raised, #1c1c1c); color: var(--cx-ink, #ededed); font-size: 13px; box-shadow: 0 6px 24px rgba(0,0,0,.45); animation: mo-up var(--mo-base) var(--mo-ease) both; }
 #cnr-root #cnr-companion .cc-toast span { flex: 1; min-width: 0; }
 #cnr-root #cnr-companion .cc-toast button { height: 30px; padding: 0 14px; border-radius: 15px; background: var(--cx-accent, #6496ff); color: var(--cx-on-accent, #0b0d10); font-weight: 700; font-size: 13px; }
 #cnr-root #cnr-companion .cc-toast.is-leaving { opacity: 0; transform: translateY(8px); transition: opacity var(--mo-base) var(--mo-ease), transform var(--mo-base) var(--mo-ease); }
@@ -23854,6 +25276,10 @@ html.cnr-comp-left #cnr-root #cnr-companion.cc-leave { animation-name: cc-in-lef
             locked: key => compLocked(comp.set, key),
             edit: { start: id => compEditStart(compLinks().find(l => l.id === id)), move: (url, line, chapter, a) => { const E = comp.edit; if (!E) return false; E.cur = { url: url ?? E.cur.url, line: line ?? E.cur.line, chapter: chapter ?? E.cur.chapter, a: a ?? E.cur.a }; return true; }, save: () => compEditSave(), cancel: () => compEditStop(), state: () => comp.edit && { id: comp.edit.id, o: { ...comp.edit.o }, cur: { ...comp.edit.cur } } },
             pause: () => compMatchPause(), stop: () => compMatchAll(), batch: () => compBatchGet(), batchResume: () => { compBatchResume(); return "started"; }, restored: () => (typeof compJobsRestored === "function" ? compJobsRestored().map(j => ({ ...j })) : []), jobsResume: () => { if (typeof compJobsResume === "function") compJobsResume(); return "started"; },
+            // Reader functions for the reader audit (reads only).
+            readChapter: u => narrReadChapter(u).then(r => ({ urls: r.urls, title: r.title, next: r.next, n: r.paragraphs.length })),
+            fetchChapter: u => appFetchChapter(u).then(r => ({ title: r.title, next: r.next, n: r.paragraphs.length })),
+            part: t => chapterPart(t),
             labels: (titles, vols, html) => {
                 const list = titles.map((t, i) => ({ url: "lab:" + i, title: t }));
                 if (html) { const d = document.createElement("div"); d.innerHTML = html; navOrderSet(list, d); return compChapterLabels(list, x => { const n = navNumber(x.title || ""); return Number.isFinite(n) && n >= 0 ? n : NaN; }, x => navVolumes.get(x.url)); }
@@ -23863,12 +25289,14 @@ html.cnr-comp-left #cnr-root #cnr-companion.cc-leave { animation-name: cc-in-lef
             issues: withSkipped => compIssueList(comp.set, withSkipped).map(x => ({ kind: x.kind, key: x.key || x.id || x.url || "" })),
             notStory: (chapter, y0, y1) => compSceneNotStory(comp.set, compSceneId(chapter, y0, y1)), catalog: () => sortedCatalog().map(x => x.url), useSet: s => comp.useSet(s),
             ops: {
-                accept: () => compScopeAccept(compReach()), clear: choice => compScopeClear(compReach(), choice), unlink: () => compScopeUnlink(compReach()),
+                accept: () => compScopeAccept(compReach()), clear: choice => (choice === "reset" ? compRecApply(compRecPlan("resetAuto", compRecTargetFromTicks())) : compScopeClear(compReach(), choice)),   // "reset" was the old Reset placements: now Reset automatic placements (spec §15)
+                recover: (op, accept) => compRecApply(compRecPlan(op, compRecTargetFromTicks()), { accept: !!accept }), unlink: () => compScopeUnlink(compReach()),
                 find: () => { compScopeFind(compCorrPlan()); }, redo: () => { compScopeRedo(compCorrPlan()); }, fill: () => compScopeFindPlacements(),
                 tickToggle: (kind, id) => compTickToggle(kind, id), tickClear: () => compTickClearAll(),
             },
             ask: () => comp.ask ? { text: comp.ask.text, ok: comp.ask.okLabel } : null, askOk: () => { const a = comp.ask; comp.ask = null; if (a?.run) return a.run(); }, askCancel: () => { comp.ask = null; compCorrDirty(); },
             history: () => compHist.map(e => ({ id: e.id, label: e.label, at: e.at, undone: !!e.undone, can: compHistCan(e), chapters: e.touched.map(t => t.name + ":" + t.ch) })), undo: id => compUndo(id),
+            log: () => (typeof act !== "undefined" ? act.log.slice(-30).map(e => ({ code: e.code, text: e.text })) : []),
             snapshot: () => ({ links: compLinks().map(l => ({ ...l })), placed: compPlaced(comp.set).map(p => ({ ...p })), off: compOff(comp.set).slice(), flags: compSetFlags(comp.set), ticks: ticks(), set: comp.set, book: navBook }),
         };
         try { w.dispatchEvent(new CustomEvent("cnr-lab-ready")); } catch { /* none */ }
